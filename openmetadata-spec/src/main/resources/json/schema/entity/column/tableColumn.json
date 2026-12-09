@@ -1,9 +1,0 @@
-{
-  "$id": "https://open-metadata.org/schema/entity/column/tableColumn.json",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Table Column Type",
-  "$comment": "@om-entity-type",
-  "description": "This schema defines the type for table column context to support custom properties extension.",
-  "type": "object",
-  "properties": {}
-}

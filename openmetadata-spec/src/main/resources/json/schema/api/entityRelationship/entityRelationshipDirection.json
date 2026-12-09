@@ -1,9 +1,0 @@
-{
-  "$id": "https://open-metadata.org/schema/api/entityRelationship/entityRelationshipDirection.json",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "EntityRelationshipDirection",
-  "description": "Entity Relationship Direction Schema.",
-  "javaType": "org.openmetadata.schema.api.entityRelationship.EntityRelationshipDirection",
-  "type": "string",
-  "enum": ["Upstream", "Downstream"]
-} 
