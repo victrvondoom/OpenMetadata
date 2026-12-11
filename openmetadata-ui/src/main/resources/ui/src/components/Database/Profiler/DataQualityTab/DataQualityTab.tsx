@@ -14,6 +14,7 @@
 import {
   Box,
   Button,
+  ButtonUtility,
   Dropdown,
   Skeleton,
   Table,
@@ -23,6 +24,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
+  Dimension,
   DotsVertical,
   File02,
   Trash01,
@@ -34,7 +36,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Selection, SortDescriptor } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { ReactComponent as DimensionIcon } from '../../../../assets/svg/data-observability/dimension.svg';
 import { TEST_CASE_DELETION_MODE } from '../../../../constants/DataQuality.constants';
 import { TEST_CASE_STATUS_LABELS } from '../../../../constants/profiler.constant';
 import { SORT_ORDER } from '../../../../enums/common.enum';
@@ -90,7 +91,6 @@ import {
   TestCaseAction,
   TestCasePermission,
 } from '../ProfilerDashboard/profilerDashboard.interface';
-import './data-quality-tab.less';
 
 const COLUMN_LAYOUT: Record<
   string,
@@ -175,6 +175,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     : NoDataPlaceholder;
   const navigate = useNavigate();
   const [selectedTestCase, setSelectedTestCase] = useState<TestCaseAction>();
+  // Set on open, never cleared: the modals animate out after selectedTestCase is
+  // cleared, and their titles would otherwise flash an empty "" while closing.
+  const [modalTestCaseName, setModalTestCaseName] = useState('');
   const [isStatusLoading, setIsStatusLoading] = useState(true);
   const [testCaseStatus, setTestCaseStatus] = useState<
     TestCaseResolutionStatus[]
@@ -294,16 +297,19 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
 
   const handleEdit = (record: TestCase) => {
     setSelectedTestCase({ data: record, action: 'UPDATE' });
+    setModalTestCaseName(getEntityName(record));
     setActiveRecordId(null);
   };
 
   const handleDelete = (record: TestCase) => {
     setSelectedTestCase({ data: record, action: 'DELETE' });
+    setModalTestCaseName(getEntityName(record));
     setActiveRecordId(null);
   };
 
   const handleRestore = (record: TestCase) => {
     setSelectedTestCase({ data: record, action: 'RESTORE' });
+    setModalTestCaseName(getEntityName(record));
     setActiveRecordId(null);
   };
 
@@ -754,7 +760,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               <div
                 className="tw:flex tw:min-w-13 tw:items-center tw:gap-2 tw:rounded-md tw:bg-utility-blue-50 tw:p-2 tw:text-primary"
                 data-testid={`dimension-count-${record.name}`}>
-                <DimensionIcon height={12} width={12} />
+                <Dimension size={12} />
                 <span className="tw:text-xs tw:font-medium">
                   {dimensions.length}
                 </span>
@@ -767,13 +773,12 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           onOpenChange={(isOpen) =>
             setActiveRecordId(isOpen ? record.id ?? null : null)
           }>
-          <Button
-            className="tw:h-6 tw:w-6 tw:p-0!"
-            color="secondary"
+          <ButtonUtility
+            aria-label={t('label.more-action-plural')}
             data-testid={`action-dropdown-${record.name}`}
-            iconLeading={DotsVertical}
+            icon={DotsVertical}
             isDisabled={!hasAnyPermission}
-            size="sm"
+            size="lg"
           />
           <Dropdown.Popover className="tw:w-max">
             <Dropdown.Menu items={menuItems}>
@@ -1027,7 +1032,10 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
     return (
       <>
         {tableHeader && (
-          <Box align="center" className="data-quality-table-header" gap={4}>
+          <Box
+            align="center"
+            className="data-quality-table-header tw:p-4"
+            gap={4}>
             {isSelectionToolbarInHeader && renderSelectionToolbar(true)}
             <div className="tw:min-w-0 tw:flex-1">{tableHeader}</div>
           </Box>
@@ -1071,7 +1079,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           bodyText={t(
             'message.are-you-sure-you-want-to-remove-child-from-parent',
             {
-              child: getEntityName(selectedTestCase?.data),
+              child: modalTestCaseName,
               parent: getEntityName(removeFromTestSuite.testSuite),
             }
           )}
@@ -1092,7 +1100,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
             entityId={selectedTestCase?.data.id ?? ''}
-            entityName={getEntityName(selectedTestCase?.data)}
+            entityName={modalTestCaseName}
             entityType={EntityType.TEST_CASE}
             visible={selectedTestCase?.action === 'DELETE'}
             onCancel={handleCancel}
@@ -1101,10 +1109,10 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
       {!removeFromTestSuite &&
         deletionMode === TEST_CASE_DELETION_MODE.HARD && (
           <DeleteModal
-            entityTitle={getEntityName(selectedTestCase?.data)}
+            entityTitle={modalTestCaseName}
             isDeleting={isDeletingTestCase}
             message={t('message.delete-entity-message', {
-              entity: getEntityName(selectedTestCase?.data),
+              entity: modalTestCaseName,
             })}
             open={selectedTestCase?.action === 'DELETE'}
             onCancel={handleCancel}
@@ -1113,7 +1121,7 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
         )}
       <ConfirmationModal
         bodyText={t('message.are-you-want-to-restore', {
-          entity: getEntityName(selectedTestCase?.data),
+          entity: modalTestCaseName,
         })}
         cancelText={t('label.cancel')}
         confirmText={t('label.restore')}
@@ -1129,7 +1137,8 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
   return (
     <div
       className={classNames({
-        'data-quality-tab-container': !isUndefined(tableHeader),
+        'data-quality-tab-container tw:rounded-xl tw:border tw:border-secondary tw:bg-surface':
+          !isUndefined(tableHeader),
       })}>
       {renderTableHeader()}
       <div

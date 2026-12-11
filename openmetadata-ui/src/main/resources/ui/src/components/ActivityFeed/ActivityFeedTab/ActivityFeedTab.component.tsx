@@ -18,38 +18,36 @@ import {
   Divider,
   Dropdown,
 } from '@openmetadata/ui-core-components';
-import { FilterLines } from '@openmetadata/ui-core-components/icons';
+import {
+  All,
+  CheckCircle02,
+  FilterLines,
+  ListConversation,
+  SuccessfulTests,
+  Task as TaskIcon,
+  TotalOccurrences,
+  UserSquare,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import {
   lazy,
-  RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ReactComponent as AllActivityIcon } from '../../../assets/svg/all-activity-v2.svg';
-import { ReactComponent as TaskCloseIcon } from '../../../assets/svg/ic-check-circle-new.svg';
-import { ReactComponent as TaskCloseIconBlue } from '../../../assets/svg/ic-close-task.svg';
-import { ReactComponent as MentionIcon } from '../../../assets/svg/ic-mention.svg';
-import { ReactComponent as TaskOpenIcon } from '../../../assets/svg/ic-open-task.svg';
-import { ReactComponent as TaskIcon } from '../../../assets/svg/ic-task-new.svg';
-import { ReactComponent as NoConversationsIcon } from '../../../assets/svg/no-conversations.svg';
-import { ReactComponent as TaskListIcon } from '../../../assets/svg/task-ic.svg';
-import { ReactComponent as MyTaskIcon } from '../../../assets/svg/task.svg';
 import {
   COMMON_ICON_STYLES,
   DEFAULT_DOMAIN_VALUE,
   ICON_DIMENSION,
-  ICON_DIMENSION_USER_PAGE,
 } from '../../../constants/constants';
 import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
-import { observerOptions } from '../../../constants/Mydata.constants';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
@@ -58,13 +56,14 @@ import { Conversation } from '../../../generated/entity/feed/conversation';
 import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
 import { useAuth } from '../../../hooks/authHooks';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
-import { useElementInView } from '../../../hooks/useElementInView';
+import { useEntityFeedLink } from '../../../hooks/useEntityFeedLink';
 import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
-import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { getTaskCounts, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
   getEntityFeedLink,
@@ -72,18 +71,21 @@ import {
 } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getFeedTotalCount } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
+import ActivityDateFilter from '../../activity-feed/ActivityFeed/ActivityDateFilter';
+import { useActivityDatePresetParam } from '../../activity-feed/ActivityFeed/useActivityDatePresetParam';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import '../../MyData/Widgets/FeedsWidget/feeds-widget.less';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { FeedList } from '../ActivityFeedProvider/useFeedLists';
 import './activity-feed-tab.less';
 import {
   ActivityFeedLayoutType,
@@ -95,7 +97,11 @@ import {
   TaskFilterBarProps,
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
+import { useActivityFeedTabLists } from './useActivityFeedTabLists';
 
+const ActivityFeedEntityTab = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ActivityFeed/ActivityFeedEntityTab'))
+);
 const TaskTabNew = withSuspenseFallback(
   lazy(() =>
     import('../../Entity/Task/TaskTab/TaskTabNew.component').then((m) => ({
@@ -104,34 +110,28 @@ const TaskTabNew = withSuspenseFallback(
   )
 );
 
-const componentsVisibility = {
-  showThreadIcon: false,
-  showRepliesContainer: true,
-};
-
 /**
  * The three task-count scopes: my own profile counts every task visible to me,
  * another user's profile counts what is assigned to them, and an entity page
- * counts what is about that entity.
+ * counts what is about that entity. The withDomainFilter interceptor applies the pick to the
+ * user scopes only, so each count matches the list it labels.
  */
 const getTaskCountParams = ({
   isUserEntity,
   isCurrentUserProfile,
   fqn,
-  domain,
 }: {
   isUserEntity: boolean;
   isCurrentUserProfile: boolean;
   fqn: string;
-  domain?: string;
 }) => {
   if (!isUserEntity) {
-    return { aboutEntity: fqn, view: 'entity' as const, domain };
+    return { aboutEntity: fqn, view: 'entity' as const };
   }
 
   return isCurrentUserProfile
-    ? { view: 'visible' as const, domain }
-    : { assignee: fqn, domain };
+    ? { view: 'visible' as const }
+    : { assignee: fqn };
 };
 
 /**
@@ -145,12 +145,15 @@ const startFeedCountRequests = ({
   fqn,
   userId,
   domain,
+  startTs,
 }: {
   isUserEntity: boolean;
   entityType: EntityType;
   fqn: string;
   userId?: string;
   domain?: string;
+  // The Activity window's start, so the badges count what the lists show.
+  startTs: number;
 }) => ({
   conversations: listConversations(
     isUserEntity
@@ -158,11 +161,13 @@ const startFeedCountRequests = ({
           entityLink: getEntityUserLink(fqn),
           filterType: ConversationFilterType.OwnerOrFollows,
           userId,
+          startTs,
           limit: 1,
         }
       : {
           entityLink: getEntityFeedLink(entityType, fqn),
           includeFields: true,
+          startTs,
           limit: 1,
         }
   ),
@@ -170,13 +175,14 @@ const startFeedCountRequests = ({
     ? listConversations({
         filterType: ConversationFilterType.Mentions,
         userId,
+        startTs,
         limit: 1,
       })
     : undefined,
   activity: isUserEntity
     ? undefined
     : getEntityActivityByFqn(entityType, fqn, {
-        days: 30,
+        startTs,
         limit: 0,
         domain,
       }),
@@ -200,7 +206,7 @@ const ActivityFeedTabLeftPanel = ({
   const items = [
     {
       key: ActivityFeedTabs.ALL,
-      icon: AllActivityIcon,
+      icon: All,
       label: t('label.all'),
       countTestId: 'left-panel-all-count',
       count: isUserEntity
@@ -215,7 +221,7 @@ const ActivityFeedTabLeftPanel = ({
     },
     {
       key: ActivityFeedTabs.TASKS,
-      icon: TaskListIcon,
+      icon: TaskIcon,
       label: t('label.task-plural'),
       countTestId: 'left-panel-task-count',
       count: getCountBadge(
@@ -295,7 +301,7 @@ const TaskFilterBar = ({
       : `${t('label.closed')} (${countData?.closedTaskCount ?? 0})`;
 
   return (
-    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap">
+    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap tw:px-5 tw:pt-5">
       <Dropdown.Root>
         <Button
           color="secondary"
@@ -331,6 +337,45 @@ const TaskFilterBar = ({
   );
 };
 
+/** The Activity window's preset, for the lists that have one: All and Mentions. */
+const ActivityDateBar = ({
+  isVisible,
+  preset,
+  onChange,
+}: {
+  isVisible: boolean;
+  preset?: string;
+  onChange: (preset: string) => void;
+}) =>
+  isVisible ? (
+    <div className="tw:flex tw:justify-end">
+      <ActivityDateFilter value={preset} onChange={onChange} />
+    </div>
+  ) : null;
+
+// Below a list that has more, once idle; a failed list with no rows shows its error.
+const LoadMoreButton = ({
+  hasRows,
+  list: { error, hasMore, isBusy, loadMore },
+}: {
+  hasRows: boolean;
+  list: Pick<FeedList<unknown>, 'error' | 'hasMore' | 'isBusy' | 'loadMore'>;
+}) => {
+  const { t } = useTranslation();
+  const canLoadMore = (hasRows || !error) && hasMore && !isBusy;
+
+  return canLoadMore ? (
+    <Button
+      className="tw:mx-auto tw:my-3"
+      color="secondary"
+      data-testid="load-more"
+      size="sm"
+      onClick={loadMore}>
+      {t('label.load-more')}
+    </Button>
+  ) : null;
+};
+
 /**
  * The Tasks sub-tab renders the task list; All and Mentions render conversations,
  * and only All also renders activity events. `isTaskListTab` is the single
@@ -341,7 +386,6 @@ const ActivityFeedTabList = ({
   emptyPlaceholderText,
   emptyPlaceholderDescription,
   entityThread,
-  isActivityLoading,
   isAllTab,
   isFirstLoad,
   isFullWidth,
@@ -380,22 +424,18 @@ const ActivityFeedTabList = ({
 
   return (
     <ActivityFeedListV1New
-      hidePopover
       activeFeedId={selectedActivity?.id ?? selectedThread?.id}
       activityList={isAllTab ? activityEvents : undefined}
-      componentsVisibility={componentsVisibility}
       emptyPlaceholderDescription={emptyPlaceholderDescription}
       emptyPlaceholderText={emptyPlaceholderText}
       feedList={entityThread}
       handlePanelResize={onPanelResize}
       isForFeedTab={false}
-      isFullWidth={isFullWidth}
-      isLoading={isReplacingList || (isAllTab && Boolean(isActivityLoading))}
+      isLoading={isReplacingList}
       selectedActivity={selectedActivity}
       selectedThread={selectedThread}
       showThread={false}
       onActivityClick={onActivityClick}
-      onAfterClose={onAfterClose}
       onFeedClick={onFeedClick}
     />
   );
@@ -460,12 +500,17 @@ const ActivityFeedTabRightPanel = ({
         {hasSelection && !loading
           ? content
           : !loading && (
-              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full">
+              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full tw:mt-9">
                 <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
                   <NoDataPlaceholder
                     data-testid="no-data-placeholder"
                     description={placeholderDescription}
-                    icon={<NoConversationsIcon />}
+                    icon={
+                      <ListConversation
+                        className="tw:text-utility-gray-500"
+                        size={140}
+                      />
+                    }
                     title={placeholder}
                   />
                 </div>
@@ -476,7 +521,8 @@ const ActivityFeedTabRightPanel = ({
   );
 };
 
-export const ActivityFeedTab = ({
+const ClassicActivityFeedTab = ({
+  bordered = true,
   owners = [],
   columns,
   entityType,
@@ -497,11 +543,6 @@ export const ActivityFeedTab = ({
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const { fqn: hookFqn } = useFqn();
   const fqn = hookFqn || urlFqn || '';
-  const [elementRef, isInView] = useElementInView({
-    ...observerOptions,
-    root: document.querySelector('#center-container'),
-    rootMargin: '0px 0px 2px 0px',
-  });
   const { subTab: activeTab = subTab } = useRequiredParams<{
     tab: EntityTabs;
     subTab: ActivityFeedTabs;
@@ -517,25 +558,13 @@ export const ActivityFeedTab = ({
     loading: false,
     data: FEED_COUNT_INITIAL_DATA,
   });
-  const [isFirstLoad, setIsFirstLoad] = useState<boolean>(true);
   const processedRefreshKeyRef = useRef<number | undefined>(undefined);
 
   const {
     selectedThread,
     setActiveThread,
-    entityThread,
-    getFeedData,
-    getTaskData,
-    loading,
-    listError,
-    entityPaging,
-    tasks,
     selectedTask,
     setActiveTask,
-    activityEvents,
-    isActivityLoading,
-    fetchEntityActivity,
-    fetchUserActivity,
     userId,
     selectedActivity,
     setActiveActivity,
@@ -547,7 +576,7 @@ export const ActivityFeedTab = ({
   );
 
   const entityTypeTask = useMemo(
-    () => (selectedTask?.about?.type as EntityType) ?? EntityType.TABLE,
+    () => (selectedTask && getTaskEntityType(selectedTask)) ?? EntityType.TABLE,
     [selectedTask]
   );
 
@@ -555,9 +584,6 @@ export const ActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -566,6 +592,8 @@ export const ActivityFeedTab = ({
   // Only the Tasks sub-tab renders TaskListV1 off `tasks`; Mentions lists the
   // conversations that mention the user. Keeping the render branch and the fetch
   // branch on a single predicate is what stops them drifting apart again.
+  const [dateRange, setDatePreset] = useActivityDatePresetParam();
+  const startTs = dateRange.startTs ?? 0;
   const isAllTab = useMemo(
     () => activeTab === ActivityFeedTabs.ALL,
     [activeTab]
@@ -573,7 +601,9 @@ export const ActivityFeedTab = ({
 
   const handleTabChange = useCallback(
     (subTab: string) => {
-      setIsFirstLoad(true);
+      if (subTab === activeTab) {
+        return;
+      }
       navigate(
         entityUtilClassBase.getEntityLink(
           entityType,
@@ -583,12 +613,26 @@ export const ActivityFeedTab = ({
         ),
         { replace: true }
       );
-      setActiveThread();
-      setActiveTask();
-      setIsFullWidth(false);
     },
-    [entityType, fqn, navigate, setActiveThread, setActiveTask]
+    [activeTab, entityType, fqn, navigate]
   );
+
+  // Cleared once the new sub-tab has rendered, not in the click: the router
+  // applies the navigation in a transition, so a selection cleared before it
+  // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
+  const shownTab = useRef(activeTab);
+  useLayoutEffect(() => {
+    if (shownTab.current === activeTab) {
+      return;
+    }
+    shownTab.current = activeTab;
+    setActiveThread();
+    setActiveTask();
+    setActiveActivity(undefined);
+    setIsFullWidth(false);
+  }, [activeTab, setActiveThread, setActiveTask, setActiveActivity]);
 
   const placeholderText = useMemo(() => {
     if (isAllTab) {
@@ -632,7 +676,6 @@ export const ActivityFeedTab = ({
         isUserEntity,
         isCurrentUserProfile,
         fqn,
-        domain,
       });
       const countRequests = startFeedCountRequests({
         isUserEntity,
@@ -640,6 +683,7 @@ export const ActivityFeedTab = ({
         fqn,
         userId,
         domain,
+        startTs,
       });
       const [taskCounts, conversations, mentions, activity] = await Promise.all(
         [
@@ -680,6 +724,7 @@ export const ActivityFeedTab = ({
     entityType,
     isUserEntity,
     userId,
+    startTs,
     currentUser?.name,
     currentUser?.fullyQualifiedName,
     handleFeedCount,
@@ -700,73 +745,24 @@ export const ActivityFeedTab = ({
       : filter;
   }, [activeTab, isAdminUser, currentUser, fqn, isUserEntity]);
 
-  const handleFeedFetchFromFeedList = useCallback(
-    (after?: string) => {
-      // Only a "load more" page keeps the current list on screen. A first-page
-      // refetch replaces it, so the in-list loader has to be switched back ON —
-      // once pagination has cleared this flag, `isFirstLoad && loading` is false
-      // and the cleared list renders the empty placeholder next to the spinner.
-      setIsFirstLoad(!after);
-      if (isTaskActiveTab) {
-        getTaskData(feedFilter, after, entityType, fqn, taskFilter);
-      } else {
-        getFeedData(feedFilter, after, entityType, fqn);
-      }
-    },
-    [
-      isTaskActiveTab,
-      feedFilter,
-      entityType,
-      fqn,
-      taskFilter,
-      getFeedData,
-      getTaskData,
-    ]
-  );
-
-  useEffect(() => {
-    if (fqn) {
-      // Every dep here identifies a different query, so this is always a
-      // first-page fetch that replaces the list — sub-tab (via feedFilter), task
-      // filter, entity or domain. The loader has to be on for the window where
-      // the provider has cleared the rows but the response has not landed.
-      setIsFirstLoad(true);
-      if (isTaskActiveTab) {
-        getTaskData(feedFilter, undefined, entityType, fqn, taskFilter);
-      } else {
-        getFeedData(feedFilter, undefined, entityType, fqn);
-      }
-    }
-  }, [
-    feedFilter,
-    fqn,
-    activeDomain,
-    entityType,
-    taskFilter,
-    getFeedData,
-    getTaskData,
-    isTaskActiveTab,
-  ]);
-
-  useEffect(() => {
-    // Activity events only render on the ALL tab; skip the fetch on Tasks/Mentions.
-    if (!isAllTab) {
-      return;
-    }
-    if (fqn && entityType && !isUserEntity) {
-      fetchEntityActivity(entityType, fqn, { days: 30, limit: 50 });
-    } else if (isUserEntity && userId) {
-      fetchUserActivity(userId, { days: 30, limit: 50 });
-    }
-  }, [
-    fqn,
-    entityType,
-    isUserEntity,
-    userId,
+  const {
+    taskList,
+    tasks,
+    conversations: entityThread,
+    activityEvents,
+    activeList,
+  } = useActivityFeedTabLists({
+    isTaskTab: isTaskActiveTab,
     isAllTab,
-    fetchEntityActivity,
-    fetchUserActivity,
-  ]);
+    filterType: feedFilter,
+    entityType,
+    fqn,
+    taskStatusGroup: taskFilter,
+    profileUserId: userId,
+    startTs,
+  });
+  const { isBusy: loading, error: listError } = activeList;
+  const { refetch: refetchTasks } = taskList;
 
   useEffect(() => {
     const refreshKey = (location.state as { tasksRefreshKey?: number } | null)
@@ -778,17 +774,12 @@ export const ActivityFeedTab = ({
       isTaskActiveTab
     ) {
       processedRefreshKeyRef.current = refreshKey;
-      // Goes through handleFeedFetchFromFeedList rather than calling getTaskData
-      // directly so this first-page refetch switches the in-list loader back on.
-      // Without it, a notification click that arrives after the user has
-      // paginated leaves isFirstLoad false while the provider empties the rows,
-      // so the list renders its "no tasks" placeholder beside the spinner.
-      handleFeedFetchFromFeedList();
+      refetchTasks();
       navigate('.', { replace: true, state: {} });
     }
   }, [
     fqn,
-    handleFeedFetchFromFeedList,
+    refetchTasks,
     isTaskActiveTab,
     location.key,
     location.state,
@@ -805,51 +796,19 @@ export const ActivityFeedTab = ({
 
   const handleFeedClick = useCallback(
     (feed: Conversation) => {
-      if (!feed && (isTaskActiveTab || isMentionTabSelected)) {
-        setIsFullWidth(false);
-      }
-      if (selectedActivity || selectedThread?.id !== feed?.id) {
-        setActiveActivity(undefined);
-        setActiveThread(feed);
-      }
+      setActiveActivity(undefined);
+      setActiveThread(feed);
     },
-    [
-      setActiveActivity,
-      setActiveThread,
-      isTaskActiveTab,
-      isMentionTabSelected,
-      selectedActivity,
-      selectedThread,
-    ]
-  );
-
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (!task && isTaskActiveTab) {
-        setIsFullWidth(false);
-      }
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, isTaskActiveTab, selectedTask]
+    [setActiveActivity, setActiveThread]
   );
 
   const handleActivityClick = useCallback(
     (activity: ActivityEvent) => {
-      if (selectedActivity?.id !== activity?.id) {
-        setActiveActivity(activity);
-        setActiveThread(undefined);
-      }
+      setActiveActivity(activity);
+      setActiveThread(undefined);
     },
-    [setActiveActivity, setActiveThread, selectedActivity]
+    [setActiveActivity, setActiveThread]
   );
-
-  useEffect(() => {
-    if (fqn && isInView && entityPaging.after && !loading) {
-      handleFeedFetchFromFeedList(entityPaging.after);
-    }
-  }, [entityPaging, loading, isInView, fqn, handleFeedFetchFromFeedList]);
 
   const loader = useMemo(
     () => (loading ? <Loader className="aspect-square" /> : null),
@@ -861,16 +820,15 @@ export const ActivityFeedTab = ({
     [selectedThread, selectedTask, selectedActivity]
   );
 
-  // The fetch effect above already refires on `taskFilter`; calling getTaskData
-  // here as well fired two identical requests per filter click.
+  // The task list query is keyed by `taskFilter`, so changing it is the fetch.
   const handleUpdateTaskFilter = useCallback((filter: TaskStatusGroup) => {
     setTaskFilter(filter);
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
-    handleFeedFetchFromFeedList();
+    refetchTasks();
     fetchFeedsCount();
-  }, [handleFeedFetchFromFeedList, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount]);
   const taskFilterOptions = useMemo(
     () => [
       {
@@ -885,12 +843,12 @@ export const ActivityFeedTab = ({
             data-testid="open-tasks">
             <div className="flex items-center space-x-2">
               {taskFilter === TaskStatusGroup.Open ? (
-                <TaskOpenIcon
-                  className="m-r-xs"
-                  {...ICON_DIMENSION_USER_PAGE}
+                <TotalOccurrences
+                  className="m-r-xs tw:text-utility-success-600"
+                  size={16}
                 />
               ) : (
-                <TaskIcon className="m-r-xs" {...ICON_DIMENSION_USER_PAGE} />
+                <TotalOccurrences className="m-r-xs" size={16} />
               )}
               <span
                 className={classNames('task-tab-filter-item', {
@@ -926,15 +884,12 @@ export const ActivityFeedTab = ({
             data-testid="closed-tasks">
             <div className="flex items-center space-x-2">
               {taskFilter === TaskStatusGroup.Closed ? (
-                <TaskCloseIconBlue
-                  className="m-r-xs"
-                  {...ICON_DIMENSION_USER_PAGE}
+                <SuccessfulTests
+                  className="m-r-xs tw:text-utility-blue-700"
+                  size={16}
                 />
               ) : (
-                <TaskCloseIcon
-                  className="m-r-xs"
-                  {...ICON_DIMENSION_USER_PAGE}
-                />
+                <CheckCircle02 className="m-r-xs" size={16} />
               )}
               <span
                 className={classNames('task-tab-filter-item', {
@@ -976,14 +931,24 @@ export const ActivityFeedTab = ({
         }}>
         <ButtonGroupItem
           data-testid="my-tasks-toggle"
-          iconLeading={<MyTaskIcon aria-hidden {...ICON_DIMENSION_USER_PAGE} />}
+          iconLeading={
+            <TaskIcon
+              aria-hidden
+              className="tw:text-utility-gray-500"
+              size={16}
+            />
+          }
           id={ActivityFeedTabs.TASKS}>
           {t('label.my-task-plural')}
         </ButtonGroupItem>
         <ButtonGroupItem
           data-testid="mentions-toggle"
           iconLeading={
-            <MentionIcon aria-hidden {...ICON_DIMENSION_USER_PAGE} />
+            <UserSquare
+              aria-hidden
+              className="tw:text-utility-gray-500"
+              size={16}
+            />
           }
           id={ActivityFeedTabs.MENTIONS}>
           {t('label.mention-plural')}
@@ -996,9 +961,8 @@ export const ActivityFeedTab = ({
     setIsFullWidth(isFullWidth);
   }, []);
 
-  // The infinite-scroll observer only belongs in the tree once the list the
-  // active sub-tab renders has rows to page past — activity events count towards
-  // that on the All tab, which is the only tab that renders them.
+  // "Load more" only belongs below a list the active sub-tab renders with rows;
+  // activity events count towards that on the All tab, the only one showing them.
   const hasListRows = useMemo(() => {
     if (isTaskActiveTab) {
       return !isEmpty(tasks);
@@ -1008,6 +972,9 @@ export const ActivityFeedTab = ({
       ? !isEmpty(activityEvents) || !isEmpty(entityThread)
       : !isEmpty(entityThread);
   }, [isTaskActiveTab, isAllTab, tasks, activityEvents, entityThread]);
+  // Only a "load more" page keeps rows on screen, with its loader below them; a
+  // first page, or a next page read while none are shown, loads in the list.
+  const isFirstLoad = !activeList.isFetchingMore || !hasListRows;
 
   const showListError = isListLoadFailed(listError, loading, hasListRows);
 
@@ -1050,11 +1017,6 @@ export const ActivityFeedTab = ({
             showActivityFeedEditor
             showThread
             feed={selectedThread}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
           />
         </div>
       );
@@ -1064,15 +1026,7 @@ export const ActivityFeedTab = ({
       // Activities are read-only change events — no comment editor / replies.
       return (
         <div id="activity-panel">
-          <FeedPanelBodyV1New
-            isOpenInDrawer
-            activity={selectedActivity}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
-          />
+          <FeedPanelBodyV1New isOpenInDrawer activity={selectedActivity} />
         </div>
       );
     }
@@ -1093,10 +1047,14 @@ export const ActivityFeedTab = ({
 
   return (
     <div
-      className={classNames('activity-feed-tab', {
-        'two-panel-layout-container':
-          layoutType === ActivityFeedLayoutType.TWO_PANEL,
-      })}>
+      className={classNames(
+        'activity-feed-tab tw:flex tw:w-full tw:overflow-x-hidden',
+        {
+          'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
+          'two-panel-layout-container tw:gap-4':
+            layoutType === ActivityFeedLayoutType.TWO_PANEL,
+        }
+      )}>
       <ActivityFeedTabLeftPanel
         activeTab={activeTab}
         countData={countData.data}
@@ -1113,6 +1071,11 @@ export const ActivityFeedTab = ({
             layoutType === ActivityFeedLayoutType.THREE_PANEL,
         })}
         id="center-container">
+        <ActivityDateBar
+          isVisible={!isTaskActiveTab}
+          preset={dateRange.key}
+          onChange={setDatePreset}
+        />
         <TaskFilterBar
           countData={countData.data}
           isMentionTabSelected={isMentionTabSelected}
@@ -1125,7 +1088,7 @@ export const ActivityFeedTab = ({
           <ActivityFeedListError
             error={listError as AxiosError}
             isTaskList={isTaskActiveTab}
-            onRetry={() => handleFeedFetchFromFeedList()}
+            onRetry={activeList.refetch}
           />
         ) : (
           <ActivityFeedTabList
@@ -1133,7 +1096,6 @@ export const ActivityFeedTab = ({
             emptyPlaceholderDescription={placeholderText.description}
             emptyPlaceholderText={placeholderText.title}
             entityThread={entityThread}
-            isActivityLoading={isActivityLoading}
             isAllTab={isAllTab}
             isFirstLoad={isFirstLoad}
             isFullWidth={isFullWidth}
@@ -1147,19 +1109,11 @@ export const ActivityFeedTab = ({
             onAfterClose={handleAfterTaskClose}
             onFeedClick={handleFeedClick}
             onPanelResize={handlePanelResize}
-            onTaskClick={handleTaskClick}
+            onTaskClick={setActiveTask}
           />
         )}
         {!isFirstLoad && loader}
-        {hasListRows && !loading && (
-          <div
-            className="w-full"
-            data-testid="observer-element"
-            id="observer-element"
-            ref={elementRef as RefObject<HTMLDivElement>}
-            style={{ height: '2px' }}
-          />
-        )}
+        <LoadMoreButton hasRows={hasListRows} list={activeList} />
       </div>
 
       {!showListError && (
@@ -1175,5 +1129,25 @@ export const ActivityFeedTab = ({
         />
       )}
     </div>
+  );
+};
+
+/**
+ * An entity page's Activity Feeds & Tasks tab: in AI mode, where the new Inbox
+ * lives, the Inbox's Activity and Tasks for the entity; the existing tab
+ * otherwise, and always on a user's profile.
+ */
+export const ActivityFeedTab = (props: ActivityFeedTabProps) => {
+  const isAiMode = useIsAiMode();
+  const entityLink = useEntityFeedLink(props.entityType, props.urlFqn);
+
+  return isAiMode && entityLink ? (
+    <ActivityFeedEntityTab
+      entityLink={entityLink}
+      onFeedUpdate={props.onFeedUpdate}
+      onUpdateEntityDetails={props.onUpdateEntityDetails}
+    />
+  ) : (
+    <ClassicActivityFeedTab {...props} />
   );
 };

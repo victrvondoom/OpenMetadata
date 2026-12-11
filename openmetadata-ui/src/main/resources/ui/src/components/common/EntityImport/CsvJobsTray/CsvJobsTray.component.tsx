@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button } from '@openmetadata/ui-core-components';
+import { Button, ButtonUtility } from '@openmetadata/ui-core-components';
 import {
   AlertCircle,
   Check,
@@ -55,17 +55,17 @@ import {
   isCsvJobOwned,
 } from './CsvJobsTray.constants';
 
-const ACTIVE_STATUSES: CsvAsyncJobStatus[] = [
+const ACTIVE_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'QUEUED',
   'RUNNING',
   'CANCELLING',
-];
+]);
 
-const TERMINAL_STATUSES: CsvAsyncJobStatus[] = [
+const TERMINAL_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'COMPLETED',
   'FAILED',
   'CANCELLED',
-];
+]);
 
 // Fetch well beyond the handful the tray renders so a just-finished job cannot
 // fall outside the fetched window (which would silently skip its auto-open).
@@ -74,7 +74,7 @@ const CSV_JOBS_FETCH_LIMIT = 50;
 type StatusVariant = 'running' | 'success' | 'error';
 
 const getStatusVariant = (status: CsvAsyncJobStatus): StatusVariant => {
-  if (ACTIVE_STATUSES.includes(status)) {
+  if (ACTIVE_STATUSES.has(status)) {
     return 'running';
   }
 
@@ -146,8 +146,7 @@ export const CsvJobsTray = () => {
         const staleTerminalJobIds = response
           .filter(
             (job) =>
-              TERMINAL_STATUSES.includes(job.status) &&
-              !isCsvJobOwned(job.jobId)
+              TERMINAL_STATUSES.has(job.status) && !isCsvJobOwned(job.jobId)
           )
           .map((job) => job.jobId);
 
@@ -177,12 +176,12 @@ export const CsvJobsTray = () => {
   );
 
   const activeJobs = useMemo(
-    () => visibleJobs.filter((job) => ACTIVE_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => ACTIVE_STATUSES.has(job.status)),
     [visibleJobs]
   );
 
   const completedJobs = useMemo(
-    () => visibleJobs.filter((job) => TERMINAL_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => TERMINAL_STATUSES.has(job.status)),
     [visibleJobs]
   );
 
@@ -203,7 +202,7 @@ export const CsvJobsTray = () => {
     // user can still close the tray and it stays closed.
     const newlyFinished = visibleJobs.filter(
       (job) =>
-        TERMINAL_STATUSES.includes(job.status) &&
+        TERMINAL_STATUSES.has(job.status) &&
         !autoOpenedJobIds.current.has(job.jobId)
     );
 
@@ -366,7 +365,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobSubLine = (job: CsvAsyncJob) => {
-    if (ACTIVE_STATUSES.includes(job.status)) {
+    if (ACTIVE_STATUSES.has(job.status)) {
       return renderActiveJobSubLine(job);
     }
 
@@ -400,7 +399,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobRowActions = (job: CsvAsyncJob) => {
-    const isActive = ACTIVE_STATUSES.includes(job.status);
+    const isActive = ACTIVE_STATUSES.has(job.status);
 
     if (isActive) {
       return (
@@ -435,12 +434,12 @@ export const CsvJobsTray = () => {
     }
 
     return (
-      <Button
+      <ButtonUtility
         className="csv-jobs-tray-dismiss"
-        color="link-gray"
-        iconLeading={XClose}
-        size="xs"
-        onPress={() => handleDismiss(job.jobId)}
+        icon={XClose}
+        size="sm"
+        tooltip={t('label.dismiss')}
+        onClick={() => handleDismiss(job.jobId)}
       />
     );
   };
@@ -474,11 +473,13 @@ export const CsvJobsTray = () => {
                 {t('label.clear-completed')}
               </Button>
             )}
-            <Button
-              className="csv-jobs-tray-close tw:-mr-1.5"
-              color="link-gray"
-              iconLeading={Minus}
-              onPress={() => setOpen(false)}
+            <ButtonUtility
+              className="tw:-mr-1.5"
+              data-testid="csv-jobs-tray-close"
+              icon={Minus}
+              size="lg"
+              tooltip={t('label.collapse')}
+              onClick={() => setOpen(false)}
             />
           </div>
           <div className="csv-jobs-tray-list">

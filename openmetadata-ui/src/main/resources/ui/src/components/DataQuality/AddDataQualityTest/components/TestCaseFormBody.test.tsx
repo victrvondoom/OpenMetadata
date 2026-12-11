@@ -219,7 +219,10 @@ let formRef: UseFormReturn<FormValues> | undefined;
 
 const renderBody = (
   props: Partial<Parameters<typeof TestCaseFormBody>[0]> = {},
-  defaultValues: Partial<FormValues> = { testLevel: TestLevel.TABLE }
+  defaultValues: Partial<FormValues> = {
+    testLevel: TestLevel.TABLE,
+    createPipeline: true,
+  }
 ) => {
   const Wrapper = () => {
     const form = useForm<FormValues>({
@@ -348,6 +351,51 @@ describe('TestCaseFormBody', () => {
     });
 
     expect(await screen.findByTestId('selectedColumn')).toBeInTheDocument();
+  });
+
+  it('keeps a picked column when a table search lands after it', async () => {
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        total: { value: 1 },
+        hits: [{ _source: SELECTED_TABLE }],
+      },
+    } as never);
+    await act(async () => {
+      renderBody({}, {
+        testLevel: TestLevel.COLUMN,
+        createPipeline: true,
+      } as FormValues);
+    });
+    await act(async () => {
+      formRef?.setValue('selectedTable', TABLE_FQN);
+    });
+    await act(async () => {
+      formRef?.setValue('selectedColumn', 'email' as never);
+    });
+    await waitFor(() =>
+      expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ supportedDataType: 'VARCHAR' })
+      )
+    );
+    const searchCalls = mockSearchQuery.mock.calls.length;
+
+    // Picking a table clears the combobox filter, which runs a debounced search
+    // that refreshes the table cache after the user may already have picked a column.
+    await act(async () => {
+      fireEvent.change(
+        document.getElementById('root/table') as HTMLInputElement,
+        { target: { value: 'cust' } }
+      );
+    });
+    await waitFor(
+      () => expect(mockSearchQuery.mock.calls.length).toBe(searchCalls + 1),
+      { timeout: 2000 }
+    );
+
+    expect(formRef?.getValues('selectedColumn')).toBe('email');
+    expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supportedDataType: 'VARCHAR' })
+    );
   });
 
   it('disables column select and dimension columns select when no table is selected', async () => {
@@ -855,6 +903,26 @@ describe('TestCaseFormBody', () => {
     expect(await screen.findByTestId('raise-on-error')).toBeInTheDocument();
   });
 
+  it('hides the pipeline settings and the pipeline notice when create pipeline is switched off', async () => {
+    await act(async () => {
+      renderBody({ table: SELECTED_TABLE });
+    });
+
+    expect(await screen.findByTestId('pipeline-name')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('switch', { name: 'label.create-entity' })
+      );
+    });
+
+    expect(formRef?.getValues('createPipeline')).toBe(false);
+    expect(screen.queryByTestId('pipeline-name')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('schedule-interval')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('does not render the scheduler section when a pipeline already exists', async () => {
     mockGetIngestionPipelines.mockResolvedValue({
       data: [{ id: 'pipeline-1' }],
@@ -887,7 +955,15 @@ describe('TestCaseFormBody', () => {
     });
 
     await waitFor(() => {
-      expect(formRef?.getValues('testCases')).toHaveLength(1);
+      // The picker's onChange now stores the raw AddTestCaseListChangePayload
+      // (preserving selectAll/includeIds/excludeIds) rather than collapsing
+      // it to an EntityReference[] — see TestCaseSchedulerSection.tsx.
+      expect(formRef?.getValues('testCases')).toEqual(
+        expect.objectContaining({
+          selectAll: false,
+          includeIds: ['test-case-1'],
+        })
+      );
     });
   });
 

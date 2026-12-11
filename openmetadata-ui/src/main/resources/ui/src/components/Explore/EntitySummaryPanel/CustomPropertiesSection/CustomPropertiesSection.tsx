@@ -25,7 +25,6 @@ import PermissionPlaceholder from '../../../common/EmptyPlaceholder/PermissionPl
 import Loader from '../../../common/Loader/Loader';
 import { ExtensionDataProps } from '../../../Modals/ModalWithCustomProperty/ModalWithMarkdownEditor.interface';
 import { CustomPropertiesSectionProps } from './CustomPropertiesSection.interface';
-import './CustomPropertiesSection.less';
 
 const CustomPropertiesSection = ({
   entityData,
@@ -139,6 +138,7 @@ const CustomPropertiesSection = ({
       gap={3}>
       <Input
         aria-label={searchLabel}
+        autoComplete="off"
         icon={Search}
         inputDataTestId="searchbar"
         placeholder={searchLabel}

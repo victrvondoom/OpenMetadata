@@ -31,9 +31,9 @@ import {
   Typography as CoreTypography,
 } from '@openmetadata/ui-core-components';
 import {
+  AdvancedSearch,
   ChevronDown,
   Download01,
-  FilterFunnel01,
   InfoCircle,
   Trash01,
 } from '@openmetadata/ui-core-components/icons';
@@ -47,11 +47,10 @@ import { useAdvanceSearch } from '../../components/Explore/AdvanceSearchProvider
 import AppliedFilterText from '../../components/Explore/AppliedFilterText/AppliedFilterText';
 import ExploreQueryFilterChips from '../../components/Explore/ExploreQueryFilterChips/ExploreQueryFilterChips.component';
 import ExploreQuickFilters from '../../components/Explore/ExploreQuickFilters';
-import SortingDropDown from '../../components/Explore/SortingDropDown';
+import ExploreSortDropdown from '../../components/Explore/ExploreSortDropdown/ExploreSortDropdown';
 import {
+  LIST_PAGE_SIZE_OPTIONS,
   PAGE_SIZE_BASE,
-  PAGE_SIZE_LARGE,
-  PAGE_SIZE_MEDIUM,
 } from '../../constants/constants';
 import {
   entitySortingFields,
@@ -59,7 +58,6 @@ import {
   TAG_FQN_KEY,
 } from '../../constants/explore.constants';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
-import { SORT_ORDER } from '../../enums/common.enum';
 import { EntityType } from '../../enums/entity.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { useIsAiMode } from '../../hooks/useAppMode';
@@ -73,7 +71,10 @@ import { parseExportErrorMessage } from '../../utils/APIUtils';
 import { highlightEntityNameAndDescription } from '../../utils/EntitySearchUtils';
 import { getCombinedQueryFilterObject } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
+  buildQuickFilterWithChips,
+  getCustomPropertyQueryFilter,
   getExploreQueryFilterMust,
+  getNonChipQuickFilter,
   getSelectedValuesFromQuickFilter,
   truncateBrowsePath,
 } from '../../utils/ExplorePureUtils';
@@ -88,6 +89,8 @@ import {
 } from '../common/EntityImport/CsvJobsTray/CsvJobsTray.constants';
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
+import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
+import { getCustomPropertyFilterText } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -95,8 +98,6 @@ import {
 import ExploreTree from '../Explore/ExploreTree/ExploreTree';
 import SearchedData from '../SearchedData/SearchedData';
 import { SearchedDataProps } from '../SearchedData/SearchedData.interface';
-import { ReactComponent as IconAscending } from './../../assets/svg/ic-ascending.svg';
-import { ReactComponent as IconDescending } from './../../assets/svg/ic-descending.svg';
 import './exploreV1.less';
 import { IndexNotFoundBanner } from './IndexNotFoundBanner';
 const EntitySummaryPanel = withSuspenseFallback(
@@ -109,12 +110,6 @@ const EntitySummaryPanel = withSuspenseFallback(
 );
 
 const EXPORT_ALL_ASSETS_LIMIT = 200000;
-const EXPLORE_PAGE_SIZE_OPTIONS = [
-  PAGE_SIZE_BASE,
-  PAGE_SIZE_MEDIUM,
-  PAGE_SIZE_LARGE,
-];
-
 interface ExploreExportScopeModalProps {
   open: boolean;
   exportScope: 'visible' | 'all';
@@ -258,6 +253,7 @@ const ExploreExportScopeModal = ({
                 className="export-scope-option-card tw:flex-1 tw:p-4"
                 data-testid="export-scope-visible-card"
                 isSelected={exportScope === 'visible'}
+                variant="muted"
                 onClick={() => onExportScopeChange('visible')}>
                 <div className="d-flex items-start gap-1">
                   {/* Reproduces antd's 16x22 radio wrapper and its 8px gap. */}
@@ -301,6 +297,7 @@ const ExploreExportScopeModal = ({
                 className="export-scope-option-card tw:flex-1 tw:p-4"
                 data-testid="export-scope-all-card"
                 isSelected={exportScope === 'all'}
+                variant="muted"
                 onClick={() => onExportScopeChange('all')}>
                 <div className="d-flex items-start tw:gap-1">
                   {/* Reproduces antd's 16x22 radio wrapper and its 8px gap. */}
@@ -364,6 +361,7 @@ const ExploreExportScopeModal = ({
 
 interface ExploreFilterStatusRowProps {
   shouldShowQueryFilterChips: boolean;
+  hasNonChipFilter: boolean;
   browseFields: ExploreQuickFilterField[];
   searchQueryParam: string;
   quickFilterFields: ExploreQuickFilterField[];
@@ -377,12 +375,16 @@ interface ExploreFilterStatusRowProps {
   sqlQuery?: string;
   onResetQueryFilter: () => void;
   onEditQueryFilter: () => void;
+  customPropertyFilterText?: string;
+  onClearCustomPropertyFilter: () => void;
+  onEditCustomPropertyFilter: () => void;
   t: (key: string) => string;
 }
 
 /** The row of applied-filter chips, the "index not found" banner, and the SQL filter text. */
 const ExploreFilterStatusRow = ({
   shouldShowQueryFilterChips,
+  hasNonChipFilter,
   browseFields,
   searchQueryParam,
   quickFilterFields,
@@ -393,6 +395,9 @@ const ExploreFilterStatusRow = ({
   sqlQuery,
   onResetQueryFilter,
   onEditQueryFilter,
+  customPropertyFilterText,
+  onClearCustomPropertyFilter,
+  onEditCustomPropertyFilter,
   t,
 }: ExploreFilterStatusRowProps) => {
   const isAiMode = useIsAiMode();
@@ -409,6 +414,7 @@ const ExploreFilterStatusRow = ({
                 : t('message.browse-estate-query-placeholder')
             }
             fields={quickFilterFields}
+            hasNonChipFilter={hasNonChipFilter}
             onClearAll={clearFilters}
             onRemoveBrowseLevel={handleRemoveBrowseLevel}
             onRemoveValue={handleRemoveQuickFilterValue}
@@ -433,6 +439,17 @@ const ExploreFilterStatusRow = ({
           />
         </div>
       )}
+      {customPropertyFilterText && (
+        <div className="tw:relative tw:max-w-full tw:min-h-px tw:flex-[0_0_100%]">
+          <AppliedFilterText
+            filterText={customPropertyFilterText}
+            label={t('label.custom-property-plural')}
+            testIdPrefix="custom-property"
+            onClear={onClearCustomPropertyFilter}
+            onEdit={onEditCustomPropertyFilter}
+          />
+        </div>
+      )}
     </>
   );
 };
@@ -441,6 +458,7 @@ interface ExploreResultsPanelProps {
   loading?: boolean;
   isElasticSearchIssue?: boolean;
   searchResults: ExploreProps['searchResults'];
+  additionalSearchResults: ExploreProps['additionalSearchResults'];
   parsedSearch: Qs.ParsedQs;
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
@@ -465,6 +483,7 @@ interface ExploreResultsListPanelProps {
   loading?: boolean;
   isElasticSearchIssue?: boolean;
   searchResults: ExploreProps['searchResults'];
+  additionalSearchResults: ExploreProps['additionalSearchResults'];
   parsedSearch: Qs.ParsedQs;
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
@@ -486,6 +505,7 @@ const ExploreResultsListPanel = ({
   loading,
   isElasticSearchIssue,
   searchResults,
+  additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
   hasActiveFilters,
@@ -503,6 +523,7 @@ const ExploreResultsListPanel = ({
     <div className="h-full tw:flex tw:min-w-[300px] tw:flex-1 tw:flex-col tw:overflow-hidden tw:rounded-xl explore-main-card">
       <CoreCard className="tw:min-h-0 tw:flex-1 tw:rounded-b-none tw:border-b-0 tw:border-utility-gray-blue-100 tw:dark:border-subtle">
         <div className="tw:h-full tw:overflow-y-auto tw:p-5">
+          {additionalSearchResults}
           {!loading && !isElasticSearchIssue ? (
             <SearchedData
               data={searchResults?.hits.hits ?? []}
@@ -525,7 +546,7 @@ const ExploreResultsListPanel = ({
         <PaginationCardWithControls
           page={validCurrentPage}
           pageSize={pageSize}
-          pageSizeOptions={EXPLORE_PAGE_SIZE_OPTIONS}
+          pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
           total={totalPages}
           onPageChange={handleExplorePageChange}
           onPageSizeChange={handleExplorePageSizeChange}
@@ -541,6 +562,7 @@ const ExploreResultsPanel = ({
   loading,
   isElasticSearchIssue,
   searchResults,
+  additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
   hasActiveFilters,
@@ -562,6 +584,7 @@ const ExploreResultsPanel = ({
       className="explore-results-row tw:h-full tw:min-w-0 tw:w-full"
       colGap={3}>
       <ExploreResultsListPanel
+        additionalSearchResults={additionalSearchResults}
         entityDetails={entityDetails}
         handleExplorePageChange={handleExplorePageChange}
         handleExplorePageSizeChange={handleExplorePageSizeChange}
@@ -611,16 +634,17 @@ const ExploreV1: React.FC<ExploreProps> = ({
   activeTabKey,
   tabItems = [],
   searchResults,
+  additionalSearchResults,
   showRankingDetails = false,
   onChangeShowRankingDetails,
   onChangeAdvancedSearchQuickFilters,
   searchIndex,
   sortOrder,
   currentPage = 1,
-  onChangeSortOder,
   sortValue,
-  onChangeSortValue,
+  onChangeSort,
   onChangeShowDeleted,
+  onChangeCustomPropertyFilter,
   onChangeSearchIndex,
   showDeleted,
   onChangePage = noop,
@@ -684,6 +708,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
   );
 
   const {
+    config,
     toggleModal,
     sqlQuery,
     queryFilter,
@@ -703,9 +728,40 @@ const ExploreV1: React.FC<ExploreProps> = ({
     () => Boolean(searchQueryParam),
     [searchQueryParam]
   );
+  const customPropertyFilter = isString(parsedSearch.customPropertyFilter)
+    ? parsedSearch.customPropertyFilter
+    : '';
+  const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
+    useState(false);
+  const customPropertyFilterText = useMemo(
+    () => getCustomPropertyFilterText(customPropertyFilter, config),
+    [customPropertyFilter, config]
+  );
+  // The browse tree counts within everything the results are filtered by.
+  const treeQueryFilter = useMemo(
+    () =>
+      getCombinedQueryFilterObject(
+        queryFilter as QueryFilterInterface | undefined,
+        getCustomPropertyQueryFilter(customPropertyFilter)
+      ),
+    [queryFilter, customPropertyFilter]
+  );
   const hasActiveFilters = useMemo(
-    () => Boolean(queryFilter || quickFilters || sqlQuery || searchQueryParam),
-    [queryFilter, quickFilters, sqlQuery, searchQueryParam]
+    () =>
+      [
+        queryFilter,
+        quickFilters,
+        sqlQuery,
+        searchQueryParam,
+        customPropertyFilter,
+      ].some(Boolean),
+    [
+      queryFilter,
+      quickFilters,
+      sqlQuery,
+      searchQueryParam,
+      customPropertyFilter,
+    ]
   );
   const pageResultCount = useMemo(
     () => searchResults?.hits?.hits?.length ?? 0,
@@ -892,18 +948,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
     setShowSummaryPanel(false);
   };
 
-  const isAscSortOrder = useMemo(
-    () => sortOrder === SORT_ORDER.ASC,
-    [sortOrder]
-  );
-  const sortProps = useMemo(
-    () => ({
-      className: 'text-base tw:text-fg-secondary',
-      'data-testid': 'last-updated',
-    }),
-    []
-  );
-
   const handleSummaryPanelDisplay = useCallback(
     (details: SearchedDataProps['data'][number]['_source']) => {
       setShowSummaryPanel(true);
@@ -950,23 +994,26 @@ const ExploreV1: React.FC<ExploreProps> = ({
     onResetAllFilters();
   };
 
+  const dropdownItems = useMemo(
+    () => getDropDownItems(activeTabKey),
+    [activeTabKey]
+  );
+
+  const nonChipQuickFilter = useMemo(
+    () => getNonChipQuickFilter(dropdownItems, quickFilters),
+    [dropdownItems, quickFilters]
+  );
+
   const handleQuickFiltersChange = useCallback(
     (data: ExploreQuickFilterField[]) => {
-      const must = getExploreQueryFilterMust(data);
-
       onChangeAdvancedSearchQuickFilters(
-        isEmpty(must)
-          ? undefined
-          : {
-              query: {
-                bool: {
-                  must,
-                },
-              },
-            }
+        buildQuickFilterWithChips(
+          getExploreQueryFilterMust(data),
+          nonChipQuickFilter
+        )
       );
     },
-    [onChangeAdvancedSearchQuickFilters]
+    [onChangeAdvancedSearchQuickFilters, nonChipQuickFilter]
   );
 
   const handleQuickFiltersValueSelect = (field: ExploreQuickFilterField) => {
@@ -1036,16 +1083,16 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
         setSelectedQuickFilters(merged);
 
-        const must = getExploreQueryFilterMust(merged);
         onTreeSelect({
           browseFields: updatedBrowseFields,
-          quickFilter: isEmpty(must)
-            ? undefined
-            : { query: { bool: { must } } },
+          quickFilter: buildQuickFilterWithChips(
+            getExploreQueryFilterMust(merged),
+            nonChipQuickFilter
+          ),
         });
       }
     },
-    [onTreeSelect, selectedQuickFilters]
+    [onTreeSelect, selectedQuickFilters, nonChipQuickFilter]
   );
 
   const handleRemoveBrowseLevel = useCallback(
@@ -1070,9 +1117,10 @@ const ExploreV1: React.FC<ExploreProps> = ({
     index: activeTabKey,
   });
 
+  const hasNonChipFilter = !isUndefined(nonChipQuickFilter);
   const hasActiveFilterQuery = useMemo(
-    () => hasQuickFilterValues || !isEmpty(browseFields),
-    [hasQuickFilterValues, browseFields]
+    () => hasQuickFilterValues || hasNonChipFilter || !isEmpty(browseFields),
+    [hasQuickFilterValues, hasNonChipFilter, browseFields]
   );
   const shouldShowQueryFilterChips = useMemo(
     () => hasActiveFilterQuery || !searchQueryParam,
@@ -1159,7 +1207,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
     return (
       <ExploreTree
-        additionalQueryFilter={queryFilter as QueryFilterInterface | undefined}
+        additionalQueryFilter={treeQueryFilter}
         selectedEntityTypes={selectedEntityTypes}
         onFieldValueSelect={handleQuickFiltersChange}
         onTreeSelect={handleExploreTreeSelect}
@@ -1174,7 +1222,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
     loading,
     onChangeSearchIndex,
     selectedEntityTypes,
-    queryFilter,
+    treeQueryFilter,
     t,
   ]);
 
@@ -1192,11 +1240,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
   }, []);
 
   useEffect(() => {
-    const dropdownItems: Array<{
-      label: string;
-      key: string;
-    }> = getDropDownItems(activeTabKey);
-
     const selectedValuesFromQuickFilter = getSelectedValuesFromQuickFilter(
       dropdownItems,
       quickFilters
@@ -1208,7 +1251,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
         value: selectedValuesFromQuickFilter?.[item.label] ?? [],
       }))
     );
-  }, [activeTabKey, quickFilters]);
+  }, [dropdownItems, quickFilters]);
 
   useEffect(() => {
     if (!isUndefined(searchResults) && searchResults?.hits?.hits[0]) {
@@ -1252,10 +1295,8 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
   return (
     <div className="explore-page bg-grey" data-testid="explore-page">
-      <CoreCard
-        className="m-b-box tw:block tw:border-utility-gray-blue-100 tw:p-2 tw:dark:border-subtle"
-        data-tour-step="explore-search">
-        <div className="tw:mr-2 tw:flex tw:flex-wrap tw:gap-y-2">
+      <CoreCard className="m-b-box tw:block tw:border-utility-gray-blue-100 tw:p-2 tw:dark:border-subtle">
+        <div className="tw:@container tw:mr-2 tw:flex tw:flex-wrap tw:gap-y-2">
           {/* Zero flex-basis: with flex-wrap, a max-content basis would place
               the sort controls on their own row before shrinking is even
               considered; basis 0 keeps both columns on one line and lets the
@@ -1264,6 +1305,14 @@ const ExploreV1: React.FC<ExploreProps> = ({
             <ExploreQuickFilters
               immediateApply
               showSelectedCounts
+              additionalActions={
+                <CustomPropertyQuickFilter
+                  isOpen={isCustomPropertyFilterOpen}
+                  value={customPropertyFilter}
+                  onApply={onChangeCustomPropertyFilter}
+                  onOpenChange={setIsCustomPropertyFilterOpen}
+                />
+              }
               aggregations={aggregations}
               defaultQueryFilter={
                 browseQueryFilter as unknown as Record<string, unknown>
@@ -1288,32 +1337,11 @@ const ExploreV1: React.FC<ExploreProps> = ({
               dividers — which are `self-stretch` — grow with it, towering over
               the controls they separate. */}
           <div className="d-flex items-start justify-end gap-3 tw:relative tw:mt-1 tw:min-h-px tw:max-w-full tw:flex-none tw:self-start">
-            <Button
-              aria-label={t('label.sort-order')}
-              className="tw:p-0"
-              color="tertiary"
-              data-testid="sort-order-button"
-              iconLeading={
-                isAscSortOrder ? (
-                  <IconAscending {...sortProps} />
-                ) : (
-                  <IconDescending {...sortProps} />
-                )
-              }
-              size="sm"
-              onPress={() =>
-                onChangeSortOder(
-                  isAscSortOrder ? SORT_ORDER.DESC : SORT_ORDER.ASC
-                )
-              }
-            />
-
-            <Divider className="tw:my-2" orientation="vertical" />
-
-            <SortingDropDown
+            <ExploreSortDropdown
               fieldList={translatedSortingFields}
-              handleFieldDropDown={onChangeSortValue}
               sortField={sortValue}
+              sortOrder={sortOrder}
+              onChange={onChangeSort}
             />
 
             <Divider className="tw:my-2" orientation="vertical" />
@@ -1352,7 +1380,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
                   </Dropdown.Item>
 
                   <Dropdown.Item
-                    icon={FilterFunnel01}
+                    icon={AdvancedSearch}
                     label={t('label.advanced-search')}
                     onPress={() => toggleModal(true)}
                   />
@@ -1381,14 +1409,20 @@ const ExploreV1: React.FC<ExploreProps> = ({
           <ExploreFilterStatusRow
             browseFields={browseFields}
             clearFilters={clearFilters}
+            customPropertyFilterText={customPropertyFilterText}
             handleRemoveBrowseLevel={handleRemoveBrowseLevel}
             handleRemoveQuickFilterValue={handleRemoveQuickFilterValue}
+            hasNonChipFilter={hasNonChipFilter}
             isElasticSearchIssue={isElasticSearchIssue}
             quickFilterFields={quickFilterFields}
             searchQueryParam={searchQueryParam}
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
             t={t}
+            onClearCustomPropertyFilter={() => onChangeCustomPropertyFilter('')}
+            onEditCustomPropertyFilter={() =>
+              setIsCustomPropertyFilterOpen(true)
+            }
             onEditQueryFilter={() => toggleModal(true)}
             onResetQueryFilter={() => onResetQueryFilter()}
           />
@@ -1414,6 +1448,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             minWidth: 800,
             children: (
               <ExploreResultsPanel
+                additionalSearchResults={additionalSearchResults}
                 entityDetails={entityDetails}
                 firstEntity={firstEntity}
                 handleClosePanel={handleClosePanel}

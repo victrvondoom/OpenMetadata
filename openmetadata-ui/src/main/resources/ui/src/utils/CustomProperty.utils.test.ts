@@ -317,6 +317,8 @@ describe('CustomProperty.utils', () => {
         'user',
         'team',
         'metric',
+        'domain',
+        'dataProduct',
       ];
 
       const actualEntityTypes = ENTITY_REFERENCE_OPTIONS.map(
@@ -325,6 +327,14 @@ describe('CustomProperty.utils', () => {
 
       expectedEntityTypes.forEach((entityType) => {
         expect(actualEntityTypes).toContain(entityType);
+      });
+    });
+
+    it('uses a search index for every option so the value picker can search it', () => {
+      const searchIndexes = Object.values(SearchIndex) as string[];
+
+      ENTITY_REFERENCE_OPTIONS.forEach(({ value }) => {
+        expect(searchIndexes).toContain(value);
       });
     });
   });
@@ -722,6 +732,12 @@ describe('CustomProperty.utils', () => {
       });
       expect(
         buildUpdatedExtension(extension, 'team', 'hyperlink-cp', {})
+      ).toEqual({ owner: 'Riya' });
+      expect(
+        buildUpdatedExtension(extension, 'team', 'table-cp', {
+          columns: ['name'],
+          rows: [],
+        })
       ).toEqual({ owner: 'Riya' });
     });
 

@@ -25,7 +25,7 @@ import { FocusEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as ColumnIcon } from '../../../../assets/svg/entity/column.svg';
+import { CHILD_FIELD_APPLIES_TO } from '../../../../constants/CustomProperty.constants';
 import { GlobalSettingsMenuCategory } from '../../../../constants/GlobalSettings.constants';
 import {
   CUSTOM_PROPERTY_CATEGORY,
@@ -56,6 +56,8 @@ interface AddCustomPropertyProps {
   onSubmit?: (data: CustomProperty) => void;
   loading?: boolean;
   entityType?: EntityType;
+  /** The entity type already loaded by the caller; skips fetching it again. */
+  typeDetail?: Type;
   open?: boolean;
   onClose?: () => void;
 }
@@ -72,6 +74,7 @@ const AddCustomProperty = ({
   onSubmit,
   loading,
   entityType: entityTypeProp,
+  typeDetail: typeDetailProp,
   open,
   onClose,
   onCancel,
@@ -85,9 +88,15 @@ const AddCustomProperty = ({
     entityType: EntityType;
   }>();
   const entityType = entityTypeProp ?? entityTypeParam;
+  const appliesTo = CHILD_FIELD_APPLIES_TO[entityType];
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const [typeDetail, setTypeDetail] = useState<Type>();
+  const [fetchedTypeDetail, setTypeDetail] = useState<Type>();
+  const typeDetail = typeDetailProp ?? fetchedTypeDetail;
+  const existingNames = useMemo(
+    () => typeDetail?.customProperties?.map(({ name }) => name),
+    [typeDetail]
+  );
   const [propertyTypes, setPropertyTypes] = useState<Type[]>([]);
   const [activeField, setActiveField] = useState<string>('');
   const [isCreating, setIsCreating] = useState<boolean>(false);
@@ -173,10 +182,10 @@ const AddCustomProperty = ({
   const submit = form.handleSubmit(handleFormSubmit);
 
   useEffect(() => {
-    if (entityType) {
+    if (entityType && !typeDetailProp) {
       fetchTypeDetail(entityType);
     }
-  }, [entityType]);
+  }, [entityType, typeDetailProp]);
 
   useEffect(() => {
     fetchPropertyType();
@@ -200,10 +209,11 @@ const AddCustomProperty = ({
         onSubmit={submit}>
         <CustomPropertyFormFields
           descriptionKey={descriptionKey}
+          existingNames={existingNames}
           form={form}
           propertyTypes={propertyTypes}
           typeAddon={
-            entityType === EntityType.TABLE_COLUMN && (
+            appliesTo && (
               <Box direction="col" gap={1}>
                 <Typography size="text-sm" weight="medium">
                   {t('label.applies-to')}
@@ -214,8 +224,8 @@ const AddCustomProperty = ({
                   data-testid="applies-to"
                   size="md"
                   type="pill-color">
-                  <ColumnIcon height={14} width={14} />
-                  {t('label.table-column')}
+                  <appliesTo.icon size={14} />
+                  {t(appliesTo.labelKey)}
                 </Badge>
               </Box>
             )
@@ -252,6 +262,9 @@ const AddCustomProperty = ({
     return (
       <SlideoutMenu
         isDismissable
+        aria-label={t('label.add-entity', {
+          entity: t('label.custom-property'),
+        })}
         className="tw:z-1000"
         data-testid="add-custom-property-drawer"
         isOpen={open}

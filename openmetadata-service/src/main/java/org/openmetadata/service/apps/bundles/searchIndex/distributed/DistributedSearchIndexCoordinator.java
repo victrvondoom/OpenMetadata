@@ -31,7 +31,6 @@ import org.openmetadata.service.apps.bundles.searchIndex.ReindexingConfiguration
 import org.openmetadata.service.apps.bundles.searchIndex.SearchIndexEntityTypes;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.SearchIndexJobRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO;
@@ -40,7 +39,6 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.SearchIndexPartitionRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.ServerStatsRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchReindexLockDAO;
-import org.openmetadata.service.util.RestUtil;
 
 /**
  * Coordinates distributed search index jobs across multiple OpenMetadata server instances.
@@ -105,8 +103,8 @@ public class DistributedSearchIndexCoordinator {
    * PartitionWorker call to {@code EntityRepository.getCursorAtOffset(filter,
    * partitionStart)} which underneath uses SQL {@code OFFSET partitionStart} —
    * O(partitionStart) per worker, total O(N²) across all partitions. We now walk each
-   * entity table once via keyset pagination at job start, recording the cursor at every
-   * partition boundary. Workers read in O(1) from this map.
+   * entity table's keys once at job start, recording the cursor at every partition
+   * boundary. Workers read in O(1) from this map.
    *
    * <p>Key: jobId. Value: map of entityType → (rangeStart → encoded keyset cursor).
    * Scoped by jobId so cursors precomputed for an earlier job on this server cannot
@@ -237,8 +235,8 @@ public class DistributedSearchIndexCoordinator {
   }
 
   /**
-   * Walk each entity type's table once via keyset pagination, recording the cursor at
-   * every partition's rangeStart. Time-series entities are skipped — their PartitionWorker
+   * Walk each entity type's keys once, recording the cursor at every partition's
+   * rangeStart. Time-series entities are skipped — their PartitionWorker
    * uses a synthetic offset cursor that doesn't require a real keyset lookup.
    */
   private void precomputePartitionStartCursors(UUID jobId, List<SearchIndexPartition> partitions) {
@@ -265,92 +263,34 @@ public class DistributedSearchIndexCoordinator {
 
   private Map<Long, String> walkBoundaries(
       String entityType, List<SearchIndexPartition> entityPartitions) {
-    List<Long> sortedTargets = sortedDistinctTargets(entityPartitions);
-    Map<Long, String> result = new HashMap<>();
-    if (sortedTargets.isEmpty()) {
-      return result;
-    }
-    EntityRepository<?> repo = Entity.getEntityRepository(entityType);
-    walkAndRecord(repo, sortedTargets, result);
-    LOG.debug("Precomputed {} boundary cursors for entity {}", result.size(), entityType);
-    return result;
-  }
-
-  private static List<Long> sortedDistinctTargets(List<SearchIndexPartition> partitions) {
-    return partitions.stream()
-        .map(SearchIndexPartition::getRangeStart)
-        .filter(r -> r > 0)
-        .sorted()
-        .distinct()
-        .collect(Collectors.toList());
+    List<Integer> cursorOffsets = cursorOffsets(entityPartitions);
+    Map<Long, String> cursorsByRangeStart =
+        cursorOffsets.isEmpty() ? Map.of() : readCursors(entityType, cursorOffsets);
+    LOG.debug(
+        "Precomputed {} boundary cursors for entity {}", cursorsByRangeStart.size(), entityType);
+    return cursorsByRangeStart;
   }
 
   /**
-   * Walk forward via keyset pagination (NOT SQL OFFSET), advancing through batches and
-   * recording the encoded cursor at each {@code sortedTargets} offset. First call uses
-   * empty-string cursors to match {@code parseCursorMap("")} semantics — using NULL would
-   * make the {@code name > :afterName} predicate evaluate to NULL/false and return zero
-   * rows.
+   * A partition starting at row N resumes after the row at offset N - 1, the same cursor {@link
+   * PartitionWorker} falls back to reading on its own.
    */
-  private <T extends org.openmetadata.schema.EntityInterface<?>> void walkAndRecord(
-      EntityRepository<T> repo, List<Long> sortedTargets, Map<Long, String> result) {
-    ListFilter filter = repo.getReindexFilter();
-    String afterName = "";
-    String afterId = "";
-    long currentOffset = 0;
-    int targetIdx = 0;
-    long nextTarget = sortedTargets.get(targetIdx);
-    final int batchSize = 10_000;
-
-    while (targetIdx < sortedTargets.size()) {
-      long need = nextTarget - currentOffset;
-      if (need <= 0) {
-        // Walked past this target — record the most recent cursor as best-effort.
-        // Unreachable with uniform partition sizes (fetch <= need), but defensive: if a
-        // future caller passes overlapping or out-of-order targets we still emit a
-        // boundary instead of silently dropping the partition.
-        if (!afterName.isEmpty()) {
-          result.put(nextTarget, encodeBoundaryCursor(afterName, afterId));
-        }
-        targetIdx++;
-        nextTarget = (targetIdx < sortedTargets.size()) ? sortedTargets.get(targetIdx) : -1;
-        continue;
-      }
-      int fetch = (int) Math.min(need, batchSize);
-      List<String> batch = repo.getDao().listAfter(filter, fetch, afterName, afterId);
-      if (batch.isEmpty()) {
-        break;
-      }
-      T lastEntity = repo.getEntityClass().cast(deserializeLast(repo, batch));
-      currentOffset += batch.size();
-      afterName =
-          org.openmetadata.service.util.FullyQualifiedName.unquoteName(lastEntity.getName());
-      afterId = lastEntity.getId() == null ? "" : lastEntity.getId().toString();
-
-      if (currentOffset >= nextTarget) {
-        result.put(nextTarget, RestUtil.encodeCursor(repo.getCursorValue(lastEntity)));
-        targetIdx++;
-        nextTarget = (targetIdx < sortedTargets.size()) ? sortedTargets.get(targetIdx) : -1;
-      }
-      if (batch.size() < fetch) {
-        break; // entity exhausted
-      }
-    }
+  private static List<Integer> cursorOffsets(List<SearchIndexPartition> partitions) {
+    return partitions.stream()
+        .map(SearchIndexPartition::getRangeStart)
+        .filter(rangeStart -> rangeStart > 0)
+        .map(rangeStart -> Math.toIntExact(rangeStart - 1))
+        .distinct()
+        .toList();
   }
 
-  private <T extends org.openmetadata.schema.EntityInterface<?>> Object deserializeLast(
-      EntityRepository<T> repo, List<String> batch) {
-    return JsonUtils.readValue(batch.get(batch.size() - 1), repo.getEntityClass());
-  }
-
-  private static String encodeBoundaryCursor(String name, String id) {
-    // Used only on the unreachable defensive branch in walkAndRecord — we've already
-    // advanced past the entity so we don't have the live object to call
-    // repo.getCursorValue() on. Build the {name,id} cursor map manually instead.
-    Map<String, String> cursorMap = new HashMap<>();
-    cursorMap.put("name", name);
-    cursorMap.put("id", id);
-    return RestUtil.encodeCursor(JsonUtils.pojoToJson(cursorMap));
+  private static Map<Long, String> readCursors(String entityType, List<Integer> cursorOffsets) {
+    EntityRepository<?> repository = Entity.getEntityRepository(entityType);
+    Map<Long, String> cursorsByRangeStart = new HashMap<>();
+    repository
+        .getCursorsAtOffsets(repository.getReindexFilter(), cursorOffsets)
+        .forEach((offset, cursor) -> cursorsByRangeStart.put(offset + 1L, cursor));
+    return cursorsByRangeStart;
   }
 
   /**
@@ -476,9 +416,28 @@ public class DistributedSearchIndexCoordinator {
             .updatedAt(System.currentTimeMillis())
             .build();
 
-    updateJob(jobDAO, updatedJob);
+    markJobReady(jobDAO, updatedJob);
 
     return updatedJob;
+  }
+
+  /**
+   * Building partitions can take minutes. If the job was failed in the meantime (its lock was lost,
+   * or a server without the INITIALIZING lock handoff swept it), it stays failed instead of being
+   * brought back to READY and run.
+   */
+  private void markJobReady(SearchIndexJobDAO jobDAO, SearchIndexJob readyJob) {
+    String statsJson =
+        readyJob.getEntityStats() != null ? JsonUtils.pojoToJson(readyJob.getEntityStats()) : null;
+    int updated =
+        jobDAO.markReadyIfInitializing(
+            readyJob.getId().toString(), statsJson, readyJob.getUpdatedAt());
+    if (updated == 0) {
+      throw new IllegalStateException(
+          String.format(
+              "Job %s stopped being INITIALIZING while its partitions were built; not marking it READY",
+              readyJob.getId()));
+    }
   }
 
   /**
@@ -682,91 +641,94 @@ public class DistributedSearchIndexCoordinator {
   }
 
   /**
-   * Mark a partition as failed.
+   * Mark a partition as failed. It is queued for a retry until it has used its retries.
    *
    * @param partitionId The partition ID
    * @param errorMessage Error message describing the failure
    */
   public void failPartition(UUID partitionId, String errorMessage) {
-    SearchIndexPartitionDAO partitionDAO = collectionDAO.searchIndexPartitionDAO();
-
-    SearchIndexPartitionRecord record = partitionDAO.findById(partitionId.toString());
+    SearchIndexPartitionRecord record =
+        collectionDAO.searchIndexPartitionDAO().findById(partitionId.toString());
     if (record == null) {
       LOG.warn("Partition not found for failure: {}", partitionId);
-      return;
+    } else if (record.retryCount() < MAX_PARTITION_RETRIES) {
+      requeuePartition(record, errorMessage);
+    } else {
+      failPartitionForGood(record, errorMessage);
     }
+  }
 
-    long now = System.currentTimeMillis();
-
-    // Status-guarded write — if requestStop already moved this row to CANCELLED,
-    // updateIfProcessing returns 0 and we leave the cancellation authoritative
-    // instead of resurrecting the row to PENDING (retry) or FAILED (terminal).
-    if (record.retryCount() < MAX_PARTITION_RETRIES) {
-      int updated =
-          partitionDAO.updateIfProcessing(
-              partitionId.toString(),
-              PartitionStatus.PENDING.name(),
-              record.cursor(),
-              record.processedCount(),
-              record.successCount(),
-              record.failedCount(),
-              null,
-              null,
-              null,
-              null,
-              now,
-              errorMessage,
-              record.retryCount() + 1);
-      if (updated == 0) {
-        LOG.info(
-            "Skipped retry-requeue of partition {} (entity {}) — row no longer PROCESSING "
-                + "(likely cancelled by Stop); leaving authoritative state intact.",
-            partitionId,
-            record.entityType());
-        return;
-      }
+  // Status-guarded write: if requestStop already moved this row to CANCELLED, updateIfProcessing
+  // returns 0 and the cancellation stays authoritative instead of the row being resurrected.
+  private void requeuePartition(SearchIndexPartitionRecord record, String errorMessage) {
+    int updated =
+        collectionDAO
+            .searchIndexPartitionDAO()
+            .updateIfProcessing(
+                record.id(),
+                PartitionStatus.PENDING.name(),
+                record.cursor(),
+                record.processedCount(),
+                record.successCount(),
+                record.failedCount(),
+                null,
+                null,
+                null,
+                null,
+                System.currentTimeMillis(),
+                errorMessage,
+                record.retryCount() + 1);
+    if (updated == 0) {
+      LOG.info(
+          "Skipped retry-requeue of partition {} (entity {}) — row no longer PROCESSING "
+              + "(likely cancelled by Stop); leaving authoritative state intact.",
+          record.id(),
+          record.entityType());
+    } else {
       LOG.warn(
           "Partition {} failed, queued for retry ({}/{}): {}",
-          partitionId,
+          record.id(),
           record.retryCount() + 1,
           MAX_PARTITION_RETRIES,
           errorMessage);
-    } else {
-      int updated =
-          partitionDAO.updateIfProcessing(
-              partitionId.toString(),
-              PartitionStatus.FAILED.name(),
-              record.cursor(),
-              record.processedCount(),
-              record.successCount(),
-              record.failedCount(),
-              record.assignedServer(),
-              record.claimedAt(),
-              record.startedAt(),
-              now,
-              now,
-              errorMessage,
-              record.retryCount());
-      if (updated == 0) {
-        LOG.info(
-            "Skipped terminal-failure of partition {} (entity {}) — row no longer PROCESSING "
-                + "(likely cancelled by Stop); leaving authoritative state intact.",
-            partitionId,
-            record.entityType());
-        return;
-      }
+    }
+  }
 
+  private void failPartitionForGood(SearchIndexPartitionRecord record, String errorMessage) {
+    long now = System.currentTimeMillis();
+    int updated =
+        collectionDAO
+            .searchIndexPartitionDAO()
+            .updateIfProcessing(
+                record.id(),
+                PartitionStatus.FAILED.name(),
+                record.cursor(),
+                record.processedCount(),
+                record.successCount(),
+                record.failedCount(),
+                record.assignedServer(),
+                record.claimedAt(),
+                record.startedAt(),
+                now,
+                now,
+                errorMessage,
+                record.retryCount());
+    if (updated == 0) {
+      LOG.info(
+          "Skipped terminal-failure of partition {} (entity {}) — row no longer PROCESSING "
+              + "(likely cancelled by Stop); leaving authoritative state intact.",
+          record.id(),
+          record.entityType());
+    } else {
       LOG.error(
           "Partition {} permanently failed after {} retries: {}",
-          partitionId,
-          MAX_PARTITION_RETRIES,
+          record.id(),
+          record.retryCount(),
           errorMessage);
-
       // Record partition completion (with failure) for per-entity index promotion
       if (entityTracker != null) {
         entityTracker.recordPartitionComplete(record.entityType(), true);
       }
-
       checkAndUpdateJobCompletion(UUID.fromString(record.jobId()));
     }
   }

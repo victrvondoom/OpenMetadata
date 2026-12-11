@@ -24,6 +24,7 @@ import { Theme } from '../context/UntitledUIThemeProvider/theme-provider.interfa
 import {
   CanvasButton,
   CanvasButtonColors,
+  CanvasButtonHitData,
   createCanvasButton,
   drawCanvasButton,
   ECanvasButtonType,
@@ -37,10 +38,12 @@ import {
   isEdgeInViewport,
   setupCanvas,
 } from '../utils/CanvasUtils';
+import { isEdgeOnDraggedNode } from '../utils/EdgeMidpointUtils';
 import {
   computeEdgeStyle,
   computeEdgeVisualState,
   LineageEdgeColors,
+  withLayerOrderWarning,
 } from '../utils/EdgeStyleUtils';
 import { getEdgePathData } from '../utils/EntityLineageEdgeUtils';
 import { getEntityName } from '../utils/EntityNameUtils';
@@ -52,12 +55,15 @@ interface UseCanvasEdgeRendererProps {
   edges: Edge[];
   hoverEdge?: Edge | null;
   dqHighlightedEdges: Set<string>;
+  /** Edges that go against the architecture layer order. */
+  layerOrderIssueEdges?: Set<string>;
   pathHighlightedEdgeIds?: Set<string>;
   isPathHighlightActive?: boolean;
   colors: LineageEdgeColors;
   containerWidth: number;
   containerHeight: number;
   theme: Theme;
+  onButtonsDrawn?: (buttons: CanvasButtonHitData[]) => void;
 }
 
 interface EdgeHitEntry {
@@ -74,11 +80,6 @@ interface CanvasEdgePath {
   targetX: number;
   targetY: number;
   path: Path2D;
-}
-
-export interface CanvasButtonHitData {
-  button: CanvasButton;
-  edge: Edge;
 }
 
 const getCanvasEdgePath = (
@@ -261,6 +262,7 @@ const getCanvasButtonHit = (
 export function useCanvasEdgeRenderer({
   canvasRef,
   dqHighlightedEdges,
+  layerOrderIssueEdges,
   edges,
   hoverEdge,
   pathHighlightedEdgeIds,
@@ -269,6 +271,7 @@ export function useCanvasEdgeRenderer({
   containerWidth,
   containerHeight,
   theme,
+  onButtonsDrawn,
 }: UseCanvasEdgeRendererProps) {
   const rafIdRef = useRef<number>();
   const isDirtyRef = useRef(false);
@@ -309,7 +312,7 @@ export function useCanvasEdgeRenderer({
       }
       edgePathCacheRef.current.set(edge, pathData);
 
-      const style = computeEdgeStyle(
+      const computedStyle = computeEdgeStyle(
         edge,
         tracedNodes,
         tracedColumns,
@@ -321,6 +324,14 @@ export function useCanvasEdgeRenderer({
         edge.targetHandle,
         edge.id === hoverEdge?.id || selectedEdge?.id === edge.id
       );
+      const style = withLayerOrderWarning(computedStyle, edge, {
+        colors,
+        dqHighlightedEdges,
+        layerOrderIssueEdges,
+        tracedNodes,
+        tracedColumns,
+        emphasisedEdgeIds: [hoverEdge?.id, selectedEdge?.id],
+      });
       const weight = getRollupWeight(edge);
       const isPathHighlighted = pathHighlightedEdgeIds?.has(edge.id) ?? false;
       const paint = getPathPaint(
@@ -364,6 +375,7 @@ export function useCanvasEdgeRenderer({
       tracedNodes,
       tracedColumns,
       dqHighlightedEdges,
+      layerOrderIssueEdges,
       selectedColumn,
       colors,
       columnsInCurrentPages,
@@ -403,6 +415,7 @@ export function useCanvasEdgeRenderer({
       visibleEdgesRef.current = [];
       edgeHitPathsRef.current = [];
       canvasButtonsRef.current = [];
+      onButtonsDrawn?.([]);
 
       if (isCanvasReadyRef.current) {
         isCanvasReadyRef.current = false;
@@ -427,6 +440,7 @@ export function useCanvasEdgeRenderer({
     const visibleEdges = edges.filter(
       (edge) =>
         computeEdgeVisualState(edge, tracedNodes, tracedColumns) !== 'hidden' &&
+        !isEdgeOnDraggedNode(edge, getNode) &&
         (isEdgeTraced(edge, tracedColumns) ||
           isEdgeInViewport(
             edge,
@@ -477,6 +491,7 @@ export function useCanvasEdgeRenderer({
 
     edgeHitPathsRef.current = hitPaths;
     canvasButtonsRef.current = canvasButtons;
+    onButtonsDrawn?.(canvasButtons);
 
     ctx.restore();
 
@@ -499,6 +514,7 @@ export function useCanvasEdgeRenderer({
     isRepositioning,
     setIsCanvasReady,
     isDQEnabled,
+    onButtonsDrawn,
     getNode,
   ]);
 
@@ -582,15 +598,22 @@ export function useCanvasEdgeRenderer({
     edgePathCacheRef.current = new WeakMap();
   }, [edges, nodes, columnsInCurrentPages, isRepositioning]);
 
-  useEffect(() => {
-    scheduleRedraw();
-
-    return () => {
+  // A scheduled frame draws the latest state through drawAllEdgesRef, so a
+  // dependency change must not cancel it. React Flow's auto-pan changes the
+  // viewport from its own animation frame, just before ours: cancelling and
+  // rescheduling there would postpone the draw for as long as the pan runs.
+  useEffect(
+    () => () => {
       if (rafIdRef.current) {
         isDirtyRef.current = false;
         cancelAnimationFrame(rafIdRef.current);
       }
-    };
+    },
+    []
+  );
+
+  useEffect(() => {
+    scheduleRedraw();
   }, [
     edges,
     nodes,
@@ -605,6 +628,7 @@ export function useCanvasEdgeRenderer({
     selectedEdge,
     selectedColumn,
     dqHighlightedEdges,
+    layerOrderIssueEdges,
     pathHighlightedEdgeIds,
     isPathHighlightActive,
     colors,
@@ -626,6 +650,5 @@ export function useCanvasEdgeRenderer({
     getEdgeAtPoint,
     getButtonAtPoint,
     setHoveredButton: onSetHoveredButton,
-    hoveredButton,
   };
 }

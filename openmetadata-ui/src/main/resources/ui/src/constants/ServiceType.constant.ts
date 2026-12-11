@@ -195,10 +195,12 @@ export const BETA_SERVICES = [
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
+  DatabaseServiceType.DuckDB,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =
@@ -287,6 +289,7 @@ export const OPTIONAL_SCOPE_PROPERTIES = new Set([
 ]);
 
 export const INGESTION_BOOLEAN_CONFIG_FIELDS = [
+  'shardedTables',
   'includeTables',
   'includeViews',
   'includeTags',

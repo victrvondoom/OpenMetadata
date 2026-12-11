@@ -86,9 +86,12 @@ const MyDataPage = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/MyDataPage/MyDataPage.component'))
 );
 
-const TestSuiteIngestionPage = withPageSuspenseFallback(
+const TestSuiteIngestionRedirect = withPageSuspenseFallback(
   React.lazy(
-    () => import('../../pages/TestSuiteIngestionPage/TestSuiteIngestionPage')
+    () =>
+      import(
+        '../../pages/TestSuiteIngestionRedirect/TestSuiteIngestionRedirect'
+      )
   )
 );
 
@@ -127,12 +130,6 @@ const ServicePage = withPageSuspenseFallback(
 
 const SwaggerPage = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/SwaggerPage/SwaggerPage'))
-);
-
-const ProductTourPage = withPageSuspenseFallback(
-  React.lazy(
-    () => import('../../pages/product-tour/ProductTourPage/ProductTourPage')
-  )
 );
 
 const UserPage = withPageSuspenseFallback(
@@ -200,15 +197,18 @@ const ExplorePageV1 = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/ExplorePage/ExplorePageV1.component'))
 );
 
-const OntologyExplorerPage = withPageSuspenseFallback(
-  React.lazy(
-    () => import('../../pages/OntologyExplorerPage/OntologyExplorerPage')
-  )
-);
-
 const SparqlPlaygroundPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/SparqlPlayground/SparqlPlayground.component')
+  )
+);
+
+const OntologyExplorerPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/governance/ontology/OntologyExplorerPage/OntologyExplorerPage'
+      )
   )
 );
 
@@ -298,6 +298,15 @@ const IncidentManagerDetailPage = withPageSuspenseFallback(
   )
 );
 
+const DataContractVersionPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/data-contract/DataContractVersionPage/DataContractVersionPage'
+      )
+  )
+);
+
 const TestCaseVersionPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/TestCaseVersionPage/TestCaseVersionPage')
@@ -339,6 +348,14 @@ const ColumnBulkOperationsPage = withPageSuspenseFallback(
 
 const AuthenticatedAppRouter: FunctionComponent = () => {
   const { permissions } = usePermissionProvider();
+  const workflowViewPermission = useMemo(
+    () =>
+      userPermissions.hasViewPermissions(
+        ResourceEntity.WORKFLOW_DEFINITION,
+        permissions
+      ),
+    [permissions]
+  );
   const { t } = useTranslation();
   const { plugins } = useApplicationsProvider();
 
@@ -369,7 +386,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.FORBIDDEN}
       />
       <Route element={<MyDataPage />} path={ROUTES.MY_DATA} />
-      <Route element={<ProductTourPage />} path={ROUTES.TOUR} />
       <Route
         element={<ExplorePageV1 pageTitle={t('label.explore')} />}
         path={ROUTES.EXPLORE}
@@ -393,7 +409,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowsListPage />
           </AdminProtectedRoute>
         }
@@ -401,7 +417,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowBuilderPage />
           </AdminProtectedRoute>
         }
@@ -567,73 +583,26 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.TEST_SUITES_WITH_FQN}
       />
       <Route
-        element={
-          <TestSuiteIngestionPage
-            pageTitle={t('label.add-entity', {
-              entity: t('label.test-suite'),
-            })}
-          />
-        }
+        element={<TestSuiteIngestionRedirect />}
         path={ROUTES.TEST_SUITES_ADD_INGESTION}
       />
       <Route
-        element={
-          <TestSuiteIngestionPage
-            pageTitle={t('label.edit-entity', {
-              entity: t('label.ingestion'),
-            })}
-          />
-        }
+        element={<TestSuiteIngestionRedirect />}
         path={ROUTES.TEST_SUITES_EDIT_INGESTION}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY_WITH_SUB_TAB}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY_WITH_TAB}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY}
       />
-      <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <IncidentManagerPage />
-          </AdminProtectedRoute>
-        }
-        path={ROUTES.INCIDENT_MANAGER}
-      />
+      <Route element={<IncidentManagerPage />} path={ROUTES.INCIDENT_MANAGER} />
       <Route
         element={
           <AdminProtectedRoute
@@ -668,43 +637,24 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         ROUTES.TEST_CASE_DIMENSIONS_WITH_TAB,
       ].map((route) => (
         <Route
-          element={
-            <AdminProtectedRoute
-              hasPermission={userPermissions.hasViewPermissions(
-                ResourceEntity.TEST_CASE,
-                permissions
-              )}>
-              <IncidentManagerDetailPage />
-            </AdminProtectedRoute>
-          }
+          element={<IncidentManagerDetailPage />}
           key={route}
           path={route}
         />
       ))}
 
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <TestCaseVersionPage />
-          </AdminProtectedRoute>
-        }
+        element={<DataContractVersionPage />}
+        path={ROUTES.DATA_CONTRACT_VERSION}
+      />
+
+      <Route
+        element={<TestCaseVersionPage />}
         path={ROUTES.TEST_CASE_VERSION}
       />
 
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <TestCaseVersionPage />
-          </AdminProtectedRoute>
-        }
+        element={<TestCaseVersionPage />}
         path={ROUTES.TEST_CASE_DETAILS_WITH_TAB_VERSION}
       />
       <Route

@@ -20,10 +20,10 @@ import {
   Tooltip,
 } from '@openmetadata/ui-core-components';
 
+import { Version } from '@openmetadata/ui-core-components/icons';
 import { get } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as VersionIcon } from '../../../assets/svg/ic-version.svg';
 import { DomainLabel } from '../../../components/common/DomainLabel/DomainLabel.component';
 import EntityHeaderTitle from '../../../components/Entity/EntityHeaderTitle/EntityHeaderTitle.component';
 import { EntityType } from '../../../enums/entity.enum';
@@ -32,7 +32,6 @@ import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getDataAssetsVersionHeaderInfo } from '../../../utils/DataAssetsVersionHeaderUtils';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import TitleBreadcrumb from '../../common/TitleBreadcrumb/TitleBreadcrumb.component';
-import './data-asset-version-header.less';
 import { DataAssetsVersionHeaderProps } from './DataAssetsVersionHeader.interface';
 
 function DataAssetsVersionHeader({
@@ -117,6 +116,7 @@ function DataAssetsVersionHeader({
               )}
               <Owner
                 isCompactView={false}
+                labelVariant="header"
                 ownerDisplayName={ownerDisplayName}
                 owners={currentVersionData?.owners ?? ownerRef}
                 showLabel={false}
@@ -158,7 +158,7 @@ function DataAssetsVersionHeader({
               <Button
                 color="secondary"
                 data-testid="version-button"
-                iconLeading={VersionIcon}
+                iconLeading={Version}
                 size="sm"
                 onPress={onVersionClick}>
                 {version}

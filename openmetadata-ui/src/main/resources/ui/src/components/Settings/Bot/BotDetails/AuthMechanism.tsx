@@ -18,11 +18,10 @@ import {
   PasswordInput,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Alert } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as CopyIcon } from '../../../../assets/svg/copy-right-squared.svg';
-import { ReactComponent as IconError } from '../../../../assets/svg/error.svg';
 import { PersonalAccessToken } from '../../../../generated/auth/personalAccessToken';
 import { Bot } from '../../../../generated/entity/bot';
 import { AuthenticationMechanism } from '../../../../generated/entity/teams/user';
@@ -30,9 +29,8 @@ import {
   getTokenExpiry,
   getTokenIssuedAtMs,
 } from '../../../../utils/BotsUtils';
-import CopyToClipboardButton from '../../../common/CopyToClipboardButton/CopyToClipboardButton';
+import CopyButton from '../../../common/CopyButton/CopyButton';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
-import './auth-mechanism.less';
 
 interface Props {
   authenticationMechanism: AuthenticationMechanism | PersonalAccessToken;
@@ -89,10 +87,11 @@ const AuthMechanism: FC<Props> = ({
     if (!JWTTokenExpiresAt) {
       return (
         <>
-          <IconError
+          <Alert
             aria-label="warning"
-            className="tw:align-middle tw:size-4 tw:shrink-0"
+            className="tw:align-middle tw:shrink-0 tw:text-utility-gray-500"
             role="img"
+            size={16}
           />
           <Typography className="align-middle">
             {t('message.token-has-no-expiry')}
@@ -113,7 +112,7 @@ const AuthMechanism: FC<Props> = ({
           inline
           align="center"
           className={`layout-space layout-space-horizontal ${classNames(
-            'w-full justify-between auth-mechanism-space',
+            'w-full justify-between auth-mechanism-space tw:*:first:w-full',
             isSCIMBot && 'm-t-xs'
           )}`}
           gap={2}
@@ -126,14 +125,14 @@ const AuthMechanism: FC<Props> = ({
             placeholder="Generate new token..."
             value={JWTToken}
           />
-          {!isSCIMBot ? (
-            <CopyToClipboardButton copyText={JWTToken} />
-          ) : (
-            <CopyIcon
-              className="tw:mt-2 tw:cursor-pointer"
-              onClick={() => navigator.clipboard.writeText(JWTToken)}
-            />
-          )}
+          <CopyButton
+            className={isSCIMBot ? 'tw:mt-2' : undefined}
+            size="sm"
+            testId="copy-secret"
+            tooltip={t('message.copy-to-clipboard')}
+            tooltipPlacement="left"
+            value={JWTToken}
+          />
         </Box>
         {!isSCIMBot && (
           <p className="text-grey-muted" data-testid="token-expiry">

@@ -128,7 +128,7 @@ const SelectValue = ({
           size === 'xs' ? 'tw:gap-1.5' : 'tw:gap-2',
 
           // Icon styles
-          'tw:*:data-icon:shrink-0 tw:*:data-icon:text-fg-quaternary tw:in-disabled:*:data-icon:text-fg-disabled',
+          'tw:*:data-icon:shrink-0 tw:*:data-icon:text-utility-gray-500 tw:in-disabled:*:data-icon:text-fg-disabled',
           size === 'xs' ? 'tw:*:data-icon:size-4' : 'tw:*:data-icon:size-5',
 
           sizes[size].root
@@ -284,6 +284,16 @@ const Select = forwardRef<HTMLDivElement, Omit<SelectProps, 'ref'>>(
 
 Select.displayName = 'Select';
 
+/**
+ * **What it is:** a single choice from a list (`Select.ComboBox` when the list needs search).
+ * `MultiSelect` picks several.
+ *
+ * **Use for** choosing one known value in a form or setting. **Don't use** for 2–4 options that should
+ * all be visible (`RadioGroup`, `ButtonGroup`), or for filtering a list (`FilterSelect`).
+ *
+ * **In AI mode:** `items` + `selectedKey` + `onSelectionChange`, default or
+ * `size="sm"`.
+ */
 const _Select = Select as typeof Select & {
   ComboBox: typeof ComboBox;
   Item: typeof SelectItem;

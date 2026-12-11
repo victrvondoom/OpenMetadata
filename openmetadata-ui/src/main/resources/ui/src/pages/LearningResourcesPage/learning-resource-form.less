@@ -12,43 +12,9 @@
  */
 @import (reference) '../../styles/variables.less';
 
-.learning-resource-form-drawer {
-  .drawer-title-container {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
-
-    .drawer-title {
-      font-size: var(--om-font-size-md);
-      font-weight: @font-semibold;
-      color: @grey-900;
-    }
-
-    .drawer-close {
-      font-size: var(--om-font-size-sm);
-      color: @grey-500;
-      cursor: pointer;
-      padding: @padding-xs;
-      border-radius: @border-rad-base;
-      transition: all var(--om-duration-200) ease;
-
-      &:hover {
-        color: @grey-700;
-        background-color: @grey-100;
-      }
-    }
-  }
-
-  .drawer-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: @size-sm;
-  }
-}
-
-.learning-resource-form {
-  .form-item-type {
-    max-width: 50%;
-  }
+// Kept as LESS: core Typography has no prop for this size and colour pair.
+.learning-resource-form-drawer .drawer-title-container .drawer-title {
+  font-size: var(--om-font-size-md);
+  font-weight: @font-semibold;
+  color: @grey-900;
 }

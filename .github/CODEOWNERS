@@ -3,7 +3,6 @@
 # Review from UI owners for everything under the UI app and the component library
 /openmetadata-ui/                   @open-metadata/ui
 /openmetadata-ui-core-components/   @open-metadata/ui
-/tooling/antd-codemods/             @open-metadata/ui
 
 # No UI review needed: generated code/schemas, docs, and locale translations.
 # Unowned patterns must stay below the UI rules above — last match wins.
@@ -17,6 +16,9 @@
 
 # Review from Backend owners for changes around Backend code
 /openmetadata-service/ @open-metadata/backend
+/openmetadata-service/src/main/java/org/openmetadata/service/clients/llm/ @open-metadata/backend @open-metadata/ai
+/openmetadata-service/src/*/java/org/openmetadata/service/llm/ @open-metadata/backend @open-metadata/ai
+/openmetadata-service/src/*/java/org/openmetadata/service/search/vector/ @open-metadata/backend @open-metadata/ai
 
 # Review from Ingestion owners for changes around Ingestion code
 /ingestion @open-metadata/ingestion

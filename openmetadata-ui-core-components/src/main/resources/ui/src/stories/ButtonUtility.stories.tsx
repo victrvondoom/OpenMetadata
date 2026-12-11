@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Edit01, HelpCircle, InfoCircle, Trash01 } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
 
 const meta = {
@@ -29,7 +29,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   args: {
     icon: Edit01,
-    color: 'secondary',
+    color: 'tertiary',
     size: 'sm',
     tooltip: 'Edit',
   },

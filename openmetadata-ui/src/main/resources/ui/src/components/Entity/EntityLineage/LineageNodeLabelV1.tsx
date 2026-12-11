@@ -21,7 +21,9 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Dataflow01,
+  DbtModel as IconDBTModel,
   Table as TableIcon,
+  Trash01,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
@@ -34,10 +36,12 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconDBTModel } from '../../../assets/svg/dbt-model.svg';
-import { ReactComponent as DeleteIcon } from '../../../assets/svg/ic-delete.svg';
 import { EntityType } from '../../../enums/entity.enum';
-import { ModelType, Table } from '../../../generated/entity/data/table';
+import {
+  ModelType,
+  Table,
+  TableType,
+} from '../../../generated/entity/data/table';
 import {
   EntityReference,
   TestSummary,
@@ -67,9 +71,15 @@ interface LineageNodeLabelProps {
   actions?: ReactNode;
 }
 
+const VIEW_TABLE_TYPES = new Set([
+  TableType.View,
+  TableType.SecureView,
+  TableType.MaterializedView,
+  TableType.SemanticView,
+]);
+
 const getFooterChildrenCount = (node: LineageNodeType) =>
-  getEntityChildrenAndLabel(node).childrenCount ||
-  (node.lineageMapChildrenCount ?? 0);
+  node.lineageMapChildrenCount ?? getEntityChildrenAndLabel(node).childrenCount;
 
 const NodeCountBadge = ({
   count,
@@ -213,13 +223,13 @@ const EntityLabel = ({
         <NodeCountBadge count={node.lineageMapCount} />
         {showDbtIcon && (
           <div className="m-r-xs" data-testid="dbt-icon">
-            <IconDBTModel />
+            <IconDBTModel size={16} />
           </div>
         )}
         {showDeletedIcon && (
           <div className="flex-center p-xss custom-node-deleted-icon">
             <div className="d-flex text-danger" data-testid="node-deleted-icon">
-              <DeleteIcon height={16} width={16} />
+              <Trash01 size={16} />
             </div>
           </div>
         )}
@@ -294,16 +304,21 @@ const EntityFooter = ({
   isOnlyShowColumnsWithLineageFilterActive,
 }: Omit<LineageNodeLabelProps, 'actions' | 'onEntityClick'>) => {
   const { t } = useTranslation();
-  const { childrenHeading } = useMemo(
+  const { childHeading, childrenHeading } = useMemo(
     () => getEntityChildrenAndLabel(node),
     [node]
   );
   const childrenCount = useMemo(() => getFooterChildrenCount(node), [node]);
+  const entityTypeLabel =
+    node.entityType === EntityType.TABLE &&
+    node.tableType &&
+    VIEW_TABLE_TYPES.has(node.tableType)
+      ? t('label.view')
+      : getEntityNameLabel(node.entityType);
 
-  const childrenInfoDropdownLabel = useMemo(
-    () => `${childrenCount} ${childrenHeading}`,
-    [childrenCount, childrenHeading]
-  );
+  const childrenInfoDropdownLabel = `${childrenCount} ${
+    childrenCount === 1 ? childHeading : childrenHeading
+  }`;
 
   const handleClickColumnInfoDropdown = useCallback(
     (e: React.MouseEvent) => {
@@ -347,7 +362,7 @@ const EntityFooter = ({
           iconLeading={renderEntityTypeIcon}
           size="md"
           type="color">
-          {getEntityNameLabel(node.entityType)}
+          {entityTypeLabel}
         </BadgeWithIcon>
         <Button
           className={classNames(
@@ -368,9 +383,9 @@ const EntityFooter = ({
             'only-show-columns-with-lineage-filter-button',
             isOnlyShowColumnsWithLineageFilterActive && 'active'
           )}
-          color="tertiary"
           data-testid="lineage-filter-button"
           icon={Dataflow01}
+          size="sm"
           tooltip={t('message.only-show-columns-with-lineage')}
           tooltipPlacement="right"
           onClick={handleOnlyShowColumnsWithLineage}

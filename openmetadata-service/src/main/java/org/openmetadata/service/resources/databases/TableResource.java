@@ -85,12 +85,13 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.jdbi3.TableRepository.ColumnTagFilter;
+import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ColumnFieldAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -107,7 +108,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
   private final TableMapper mapper = new TableMapper();
   public static final String COLLECTION_PATH = "/v1/tables/";
   public static final String FIELDS =
-      "tableConstraints,tablePartition,usageSummary,owners,customMetrics,columns,sampleData,"
+      "tableConstraints,tablePartition,tableSharding,usageSummary,owners,customMetrics,columns,sampleData,"
           + "tags,followers,joins,schemaDefinition,dataModel,extension,testSuite,domains,dataProducts,lifeCycle,sourceHash";
 
   @Override
@@ -1562,7 +1563,8 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    Table table = repository.addDataModel(id, dataModel);
+    Table table =
+        repository.addDataModel(id, dataModel, securityContext.getUserPrincipal().getName());
     return addHref(uriInfo, table);
   }
 
@@ -1785,7 +1787,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             id,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
             sortBy,
             sortOrder,
@@ -1874,7 +1876,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             fqn,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
             sortBy,
             sortOrder,
@@ -2101,21 +2103,31 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
-    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+    ResourceContext<Table> resourceContext = getResourceContextById(id);
+    authorizer.authorize(securityContext, operationContext, resourceContext);
     ResultList<Column> result =
         repository.searchTableColumnsById(
             id,
             query,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
             sortBy,
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2203,21 +2215,31 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
-    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
+    authorizer.authorize(securityContext, operationContext, resourceContext);
     ResultList<org.openmetadata.schema.type.Column> result =
         repository.searchTableColumnsByFQN(
             fqn,
             query,
             limitParam,
             offsetParam,
-            fieldsParam,
+            readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
             sortBy,
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2226,8 +2248,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     return tableColumnList;
   }
 
-  private ColumnTagFilter parseColumnTagFilters(String tags, String glossaryTerms) {
-    return new ColumnTagFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms));
+  private String readableColumnFields(
+      SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
+    return ColumnFieldAccess.readableFields(
+        viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private String readableColumnSearchFields(
+      SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
+    return ColumnFieldAccess.readableSearchFields(
+        viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private ColumnFilter parseColumnFilters(
+      String tags, String glossaryTerms, Boolean hasDescription) {
+    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), hasDescription);
   }
 
   private Set<String> parseFqnCsv(String csv) {

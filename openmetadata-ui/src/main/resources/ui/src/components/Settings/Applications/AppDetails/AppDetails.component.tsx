@@ -21,7 +21,10 @@ import {
 import {
   ChevronLeft,
   Clock,
+  LinkExternal01,
+  Restore,
   SlashCircle01,
+  Trash01,
   User01,
 } from '@openmetadata/ui-core-components/icons';
 import { IChangeEvent } from '@rjsf/core';
@@ -32,9 +35,6 @@ import { isEmpty } from 'lodash';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as IconExternalLink } from '../../../../assets/svg/external-links.svg';
-import { ReactComponent as DeleteIcon } from '../../../../assets/svg/ic-delete.svg';
-import { ReactComponent as IconRestore } from '../../../../assets/svg/ic-restore.svg';
 import { GlobalSettingOptions } from '../../../../constants/GlobalSettings.constants';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
 import { TabSpecificField } from '../../../../enums/entity.enum';
@@ -64,6 +64,7 @@ import { getRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
 import { getSettingPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import {
@@ -75,6 +76,7 @@ import { ManageButtonItemLabel } from '../../../common/ManageButtonContentItem/M
 import TabsLabel from '../../../common/TabsLabel/TabsLabel.component';
 import ConfirmationModal from '../../../Modals/ConfirmationModal/ConfirmationModal';
 import PageLayoutV1 from '../../../PageLayoutV1/PageLayoutV1';
+import McpClientsTable from '../../../platform/settings/mcp/McpClientsTable/McpClientsTable';
 import { useApplicationsProvider } from '../ApplicationsProvider/ApplicationsProvider';
 import AppLiveIndexing from '../AppLiveIndexing/AppLiveIndexing.component';
 import AppLogo from '../AppLogo/AppLogo.component';
@@ -82,7 +84,6 @@ import AppRunsHistory from '../AppRunsHistory/AppRunsHistory.component';
 import AppSchedule from '../AppSchedule/AppSchedule.component';
 import { ApplicationTabs } from '../MarketPlaceAppDetails/MarketPlaceAppDetails.interface';
 import McpApplicationConfiguration from '../McpApplicationConfiguration/McpApplicationConfiguration';
-import './app-details.less';
 import { AppAction } from './AppDetails.interface';
 import applicationsClassBase from './ApplicationsClassBase';
 
@@ -94,15 +95,8 @@ import applicationsClassBase from './ApplicationsClassBase';
 const getShowMcpConfigTab = (
   appData: App | undefined,
   isAdminUser: boolean | undefined,
-  jsonSchema: RJSFSchema | undefined,
-  isRuntimeDisabled: boolean
-) =>
-  Boolean(
-    isMcpApplication(appData?.name) &&
-      isAdminUser &&
-      jsonSchema &&
-      !isRuntimeDisabled
-  );
+  jsonSchema: RJSFSchema | undefined
+) => Boolean(isMcpApplication(appData?.name) && isAdminUser && jsonSchema);
 
 const getShowAppConfigTab = (
   appData: App | undefined,
@@ -249,7 +243,7 @@ const AppDetails = () => {
                   description={t('message.restore-action-description', {
                     entityType: getEntityName(appData),
                   })}
-                  icon={IconRestore}
+                  icon={Restore}
                   id="restore-button"
                   name={t('label.restore')}
                 />
@@ -292,7 +286,7 @@ const AppDetails = () => {
                   description={t('message.uninstall-app', {
                     app: getEntityName(appData),
                   })}
-                  icon={DeleteIcon}
+                  icon={Trash01}
                   id="uninstall-button"
                   name={t('label.uninstall')}
                 />
@@ -346,7 +340,7 @@ const AppDetails = () => {
   );
 
   const onAppScheduleSave = useCallback(
-    async (cron: string) => {
+    async (cron: string, timezone?: string) => {
       if (appData) {
         const updatedData = {
           ...appData,
@@ -355,6 +349,7 @@ const AppDetails = () => {
               ? ScheduleTimeline.None
               : ScheduleTimeline.Custom,
             ...(cron ? { cronExpression: cron } : {}),
+            ...(timezone ? { timezone } : {}),
           },
         };
 
@@ -425,8 +420,7 @@ const AppDetails = () => {
     const showMcpConfigTab = getShowMcpConfigTab(
       appData,
       isAdminUser,
-      jsonSchema,
-      isRuntimeDisabled
+      jsonSchema
     );
     const showAppConfigTab = getShowAppConfigTab(
       appData,
@@ -469,6 +463,25 @@ const AppDetails = () => {
               onConfigSave={onConfigSave}
             />
           ),
+        },
+      ];
+    };
+
+    const buildMcpClientsTab = () => {
+      if (!showMcpConfigTab) {
+        return [];
+      }
+
+      return [
+        {
+          label: (
+            <TabsLabel
+              id={ApplicationTabs.REGISTERED_CLIENTS}
+              name={t('label.mcp-registered-clients')}
+            />
+          ),
+          key: ApplicationTabs.REGISTERED_CLIENTS,
+          children: <McpClientsTable />,
         },
       ];
     };
@@ -556,6 +569,7 @@ const AppDetails = () => {
     return [
       ...buildScheduleTab(),
       ...buildConfigurationTab(),
+      ...buildMcpClientsTab(),
       ...buildRecentRunsTab(),
       ...buildLiveIndexingTab(),
     ];
@@ -608,7 +622,7 @@ const AppDetails = () => {
         title={runtimeDisabledReason}
         triggerClassName="tw:inline-flex">
         <div
-          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge"
+          className="deleted-badge-button text-xs flex-center app-runtime-disabled-badge tw:mx-0 tw:-mt-1 tw:mb-2 tw:w-max"
           data-testid="runtime-disabled-badge">
           <SlashCircle01 className="tw:flex tw:mr-1 tw:shrink-0" size={12} />
           {t('label.disabled')}
@@ -618,17 +632,18 @@ const AppDetails = () => {
   };
 
   const renderDeveloperUrl = () => {
-    if (!appData?.developerUrl) {
+    const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+    if (!developerUrl) {
       return null;
     }
 
     return (
       <div className="flex-center gap-2">
-        <IconExternalLink className="tw:size-3.5 tw:shrink-0" />
+        <LinkExternal01 className="tw:shrink-0" size={14} />
         <Typography>
           <a
             className="text-xs"
-            href={appData?.developerUrl}
+            href={developerUrl}
             rel="noopener noreferrer"
             target="_blank">
             <Box
@@ -733,7 +748,7 @@ const AppDetails = () => {
           <Box
             inline
             align="center"
-            className="layout-space layout-space-horizontal app-details-header w-full"
+            className="layout-space layout-space-horizontal app-details-header w-full tw:*:last:w-full"
             gap={6}
             itemClassName="layout-space-item">
             <AppLogo appName={appData?.fullyQualifiedName ?? ''} />

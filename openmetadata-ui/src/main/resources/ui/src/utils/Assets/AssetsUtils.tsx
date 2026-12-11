@@ -105,7 +105,7 @@ type GetEntityAPIFn = (
   params?: ListParams
 ) => Promise<MapPatchAPIResponse[keyof MapPatchAPIResponse]>;
 
-const SERVICE_ENTITY_TYPES: (keyof MapPatchAPIResponse)[] = [
+const SERVICE_ENTITY_TYPES: Set<keyof MapPatchAPIResponse> = new Set([
   EntityType.MESSAGING_SERVICE,
   EntityType.DASHBOARD_SERVICE,
   EntityType.PIPELINE_SERVICE,
@@ -116,7 +116,7 @@ const SERVICE_ENTITY_TYPES: (keyof MapPatchAPIResponse)[] = [
   EntityType.API_SERVICE,
   EntityType.SECURITY_SERVICE,
   EntityType.DRIVE_SERVICE,
-];
+]);
 
 const PATCH_API_MAP: Partial<Record<keyof MapPatchAPIResponse, PatchAPIFn>> = {
   [EntityType.TABLE]: patchTableDetails,
@@ -212,7 +212,7 @@ const GET_ENTITY_API_MAP: Partial<
 const getServicePatchAPI = (
   source: keyof MapPatchAPIResponse
 ): PatchAPIFn | undefined => {
-  if (!SERVICE_ENTITY_TYPES.includes(source)) {
+  if (!SERVICE_ENTITY_TYPES.has(source)) {
     return undefined;
   }
 
@@ -226,7 +226,7 @@ const getServicePatchAPI = (
 const getServiceEntityAPI = (
   source: keyof MapPatchAPIResponse
 ): GetEntityAPIFn | undefined => {
-  if (!SERVICE_ENTITY_TYPES.includes(source)) {
+  if (!SERVICE_ENTITY_TYPES.has(source)) {
     return undefined;
   }
 
@@ -301,7 +301,6 @@ export const getEntityFqnQueryFilter = (fqns: string[]) => {
 export interface EntityIconProps {
   className?: string;
   size?: number;
-  strokeWidth?: number;
 }
 
 export const getEntityIconWithBg = (
@@ -314,11 +313,7 @@ export const getEntityIconWithBg = (
   const Icon = style?.icon;
   const { className: containerClassName, ...restContainerProps } =
     containerProps ?? {};
-  const {
-    className: iconClassName,
-    size = 14,
-    strokeWidth = 1.2,
-  } = iconProps ?? {};
+  const { className: iconClassName, size = 14 } = iconProps ?? {};
 
   return (
     <Box
@@ -338,7 +333,6 @@ export const getEntityIconWithBg = (
             iconClassName
           )}
           height={size}
-          strokeWidth={strokeWidth}
           width={size}
         />
       )}

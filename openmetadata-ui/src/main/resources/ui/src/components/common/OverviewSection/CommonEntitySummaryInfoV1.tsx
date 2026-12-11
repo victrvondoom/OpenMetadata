@@ -10,19 +10,20 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, Typography } from '@openmetadata/ui-core-components';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
+import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { isNil } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPath } from 'react-router-dom';
-import { ReactComponent as IconExternalLink } from '../../../assets/svg/external-links.svg';
-import { ICON_DIMENSION } from '../../../constants/constants';
 import { NO_DATA_PLACEHOLDER_CLASS_NAME } from '../../../constants/EntitySummaryPanelUtils.constant';
+import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import {
   CommonEntitySummaryInfoV1Props,
   EntityInfoItemV1,
 } from './CommonEntitySummaryInfoV1.interface';
-import './OverviewSection.less';
+
+const OVERVIEW_ROW_CLASS = 'overview-row tw:min-h-5 tw:[word-break:break-word]';
 
 const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   entityInfo,
@@ -69,9 +70,10 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
     }
 
     // Rendered outside Typography: the global `.prose-typography a` rule in
-    // fonts.less would otherwise force the link to 14px.
+    // fonts.less would otherwise restyle the link Button's colour and weight.
     const isExternal = info.isExternal && info.value !== '-';
-    const to = info.linkProps ?? info.url ?? '';
+    const url = info.isExternal ? getSafeHttpUrl(info.url) : info.url;
+    const to = info.linkProps ?? url ?? '';
 
     return (
       <div className="tw:flex-1" data-testid={`${info.name}-value`}>
@@ -79,12 +81,9 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
           <Button
             className="tw:whitespace-normal"
             color="link-color"
-            href={info.url}
+            href={url}
             iconTrailing={
-              <IconExternalLink
-                data-testid="external-link-icon"
-                {...ICON_DIMENSION}
-              />
+              <LinkExternal01 data-testid="external-link-icon" size={14} />
             }
             rel="noopener noreferrer"
             size="xs"
@@ -106,18 +105,22 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   };
 
   return (
-    <div className="overview-section">
+    <Box className="overview-section" direction="col" gap={3}>
       {visibleEntityInfo.length === 0 ? (
-        <div className="overview-row">
+        <Box align="start" className={OVERVIEW_ROW_CLASS} gap={4}>
           <Typography
             className={NO_DATA_PLACEHOLDER_CLASS_NAME}
             data-testid="no-data-placeholder">
             {t('label.no-overview-available')}
           </Typography>
-        </div>
+        </Box>
       ) : (
         visibleEntityInfo.map((info) => (
-          <div className="overview-row" key={info.name}>
+          <Box
+            align="start"
+            className={OVERVIEW_ROW_CLASS}
+            gap={4}
+            key={info.name}>
             <Typography
               className="tw:w-30 tw:shrink-0 tw:text-secondary"
               data-testid={`${info.name}-label`}
@@ -126,10 +129,10 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
               {info.name}
             </Typography>
             {renderInfoValue(info)}
-          </div>
+          </Box>
         ))
       )}
-    </div>
+    </Box>
   );
 };
 

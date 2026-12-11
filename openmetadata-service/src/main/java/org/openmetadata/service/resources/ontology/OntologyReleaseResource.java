@@ -48,6 +48,7 @@ import org.openmetadata.service.ontology.OntologyReleaseStructure;
 import org.openmetadata.service.ontology.OntologyReleaseValidationService;
 import org.openmetadata.service.rdf.OntologyExportFormat;
 import org.openmetadata.service.rdf.OntologyReleaseExporter;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
@@ -78,7 +79,16 @@ public final class OntologyReleaseResource
                 Entity.getCollectionDAO(), OntologyConceptBindingStore.registeredAssetTables()),
             authorizer,
             Entity::getEntityRepository);
-    validation = new OntologyReleaseValidationService(repository, bindings);
+    validation =
+        new OntologyReleaseValidationService(
+            repository, bindings, OntologyReleaseResource::hasMaterializedInference);
+  }
+
+  private static boolean hasMaterializedInference() {
+    final RdfRepository rdf = RdfRepository.getInstanceOrNull();
+    return rdf != null
+        && rdf.isEnabled()
+        && RdfRepository.supportsMaterializedInference(rdf.getConfig());
   }
 
   /** Bound asset links take their IRIs from the RDF base URI, which the RDF store also uses. */
@@ -352,12 +362,11 @@ public final class OntologyReleaseResource
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) final int limit,
       @QueryParam("after") final String after) {
     get(uriInfo, securityContext, id);
-    final ResultList<OntologyReleaseMember> members =
-        repository.listMembers(id, kind, limit, after);
-    OntologyResourceAccess.requireView(
-        authorizer,
-        securityContext,
-        members.getData().stream().map(OntologyReleaseReader::definition).toList());
-    return members;
+    return repository.listViewableMembers(
+        id,
+        kind,
+        limit,
+        after,
+        batch -> OntologyResourceAccess.retainViewable(authorizer, securityContext, batch));
   }
 }

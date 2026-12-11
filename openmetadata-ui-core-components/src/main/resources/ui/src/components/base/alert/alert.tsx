@@ -16,7 +16,7 @@ import { FeaturedIcon } from '@/components/foundations/featured-icon/featured-ic
 import { cx } from '@/utils/cx';
 import {
   AlertCircle,
-  AlertTriangle,
+  Alert as AlertIcon,
   CheckCircle,
   InfoCircle,
 } from '../../../icons';
@@ -44,7 +44,7 @@ const variantStyles: Record<
   warning: {
     root: 'tw:border-warning-subtle tw:bg-warning-primary',
     iconColor: 'warning',
-    defaultIcon: AlertTriangle,
+    defaultIcon: AlertIcon,
   },
   error: {
     root: 'tw:border-error-subtle tw:bg-error-primary',
@@ -97,6 +97,18 @@ export interface AlertProps
   onClose?: () => void;
 }
 
+/**
+ * **What it is:** an inline banner with `variant` success / warning / error / brand / gray, a title,
+ * text and optional actions.
+ *
+ * **Use for** page- or section-level notices: a limit reached, a feature unavailable, a failed run.
+ * **Don't use** for transient confirmation (`toast`) or field errors (`Input hint`).
+ *
+ * **In AI mode:** mostly `warning` and `error`; actions as `Button color="secondary"`
+ * or `link-color` `size="sm"` in `rightContent`.
+ *
+ * **Typography:** title 14/600, body 14/400.
+ */
 export const Alert = ({
   variant,
   title,

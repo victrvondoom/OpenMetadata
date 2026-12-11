@@ -37,7 +37,7 @@ jest.mock('axios', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
-  Tag: jest.fn(() => null),
+  Tag01: jest.fn(() => null),
 }));
 
 const makeRawResult = (fqn: string): RawTagResult => ({
@@ -98,6 +98,44 @@ describe('useClassificationTreeData', () => {
       labelType: LabelType.Manual,
       state: State.Confirmed,
     });
+  });
+
+  it('names the classification and the FQN of same-named tags', async () => {
+    const withClassification = (fqn: string, classification: string) => ({
+      ...makeRawResult(fqn),
+      data: {
+        name: fqn.split('.').pop(),
+        classification: { name: classification, type: 'classification' },
+      },
+    });
+    (tagClassBase.getTags as jest.Mock).mockResolvedValue({
+      data: [
+        withClassification('SecurityLevel.Confidential', 'SecurityLevel'),
+        withClassification('SourceLabel.Confidential', 'SourceLabel'),
+      ],
+    });
+    const { result } = renderHook(() => useClassificationTreeData());
+
+    const { nodes } = await result.current({ searchTerm: 'confidential' });
+
+    expect(
+      nodes.map(({ label, description, title }) => ({
+        label,
+        description,
+        title,
+      }))
+    ).toEqual([
+      {
+        label: 'Confidential',
+        description: 'SecurityLevel',
+        title: 'SecurityLevel.Confidential',
+      },
+      {
+        label: 'Confidential',
+        description: 'SourceLabel',
+        title: 'SourceLabel.Confidential',
+      },
+    ]);
   });
 
   it('pages through tags with the page number as the cursor', async () => {

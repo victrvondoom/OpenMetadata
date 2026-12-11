@@ -24,6 +24,7 @@ import {
   CursorClick01,
   Plus,
   Settings01,
+  Workflow,
   ZapFast,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -31,7 +32,6 @@ import classNames from 'classnames';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as WorkflowIcon } from '../../../assets/svg/workflow.svg';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
@@ -44,22 +44,25 @@ import { LearningIcon } from '../../../components/Learning/LearningIcon/Learning
 import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import {
+  GRID_PAGE_SIZE_OPTIONS,
   INITIAL_PAGING_VALUE,
-  PAGE_SIZE_BASE,
-  PAGE_SIZE_LARGE,
-  PAGE_SIZE_MEDIUM,
 } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
+import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import { CursorType } from '../../../enums/pagination.enum';
+import { ResourceEntity } from '../../../enums/permissions.enum';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
 import { Paging } from '../../../generated/type/paging';
+import { useSavedPageSize } from '../../../hooks/paging/useSavedPageSize';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
   createWorkflowDefinition,
   getWorkflowDefinitions,
   WorkflowDefinitionsParams,
 } from '../../../rest/workflowDefinitionsAPI';
+import { checkPermission } from '../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import workflowClassBase from '../../../utils/WorkflowClassBase';
 import { getWorkflowDefinitionDetailPath } from '../../../utils/WorkflowRouterUtils';
@@ -83,17 +86,30 @@ const WorkflowsPage = () => {
     total: 0,
   });
   const [currentPage, setCurrentPage] = useState(INITIAL_PAGING_VALUE);
-  const [pageSize, setPageSize] = useState(PAGE_SIZE_MEDIUM);
+  const { savedPageSize: pageSize, savePageSize } = useSavedPageSize(
+    GRID_PAGE_SIZE_OPTIONS
+  );
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [workflowDisplayName, setWorkflowDisplayName] = useState('');
   const [workflowName, setWorkflowName] = useState('');
   const [description, setDescription] = useState('');
   const [nameError, setNameError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<AxiosError>();
   const navigate = useNavigate();
+  const { permissions } = usePermissionProvider();
+  // The capability keeps creation off in OpenMetadata whatever the user's role grants.
   const allowCreateWorkflow = useMemo(
-    () => workflowClassBase.getCapabilities().allowCreateWorkflow,
-    []
+    () =>
+      workflowClassBase.getCapabilities().allowCreateWorkflow &&
+      Boolean(
+        checkPermission(
+          Operation.Create,
+          ResourceEntity.WORKFLOW_DEFINITION,
+          permissions
+        )
+      ),
+    [permissions]
   );
 
   const emptyStateFeatures = useMemo(
@@ -145,6 +161,7 @@ const WorkflowsPage = () => {
   );
 
   const resetForm = useCallback(() => {
+    setWorkflowDisplayName('');
     setWorkflowName('');
     setDescription('');
     setNameError('');
@@ -189,7 +206,7 @@ const WorkflowsPage = () => {
 
         const result = (res.data || []).map((workflow: WorkflowDefinition) => ({
           ...workflow,
-          icon: WorkflowIcon,
+          icon: Workflow,
           key: workflow.fullyQualifiedName || '',
           label: workflow.displayName ?? workflow.name,
         }));
@@ -236,7 +253,7 @@ const WorkflowsPage = () => {
     try {
       const workflowData = {
         description: description || '',
-        displayName: workflowName,
+        displayName: workflowDisplayName.trim() || workflowName,
         edges: [],
         name: workflowName,
         nodes: [],
@@ -272,6 +289,7 @@ const WorkflowsPage = () => {
   }, [
     isSubmitting,
     workflowName,
+    workflowDisplayName,
     description,
     validateWorkflowName,
     resetForm,
@@ -367,14 +385,10 @@ const WorkflowsPage = () => {
               currentPage={currentPage}
               isLoading={loading}
               pageSize={pageSize}
-              pageSizeOptions={[
-                PAGE_SIZE_BASE,
-                PAGE_SIZE_MEDIUM,
-                PAGE_SIZE_LARGE,
-              ]}
+              pageSizeOptions={GRID_PAGE_SIZE_OPTIONS}
               paging={paging}
               pagingHandler={handlePageChange}
-              onShowSizeChange={setPageSize}
+              onShowSizeChange={savePageSize}
             />
           </div>
         </div>
@@ -457,52 +471,41 @@ const WorkflowsPage = () => {
             </SlideoutMenu.Header>
             <SlideoutMenu.Content>
               <div className="tw:flex tw:flex-col tw:gap-5">
-                <div>
-                  <div className="tw:flex tw:items-center tw:gap-0.5 tw:m-0 tw:mb-1.5 tw:text-sm tw:font-medium tw:text-secondary">
-                    <Typography as="span">
-                      {t('label.workflow-name')}
-                    </Typography>
-                    <Typography as="span" className="tw:text-error-primary">
-                      *
-                    </Typography>
-                  </div>
-                  <Input
-                    data-testid="workflow-name"
-                    isDisabled={isSubmitting}
-                    isInvalid={!!nameError}
-                    placeholder={t('label.workflow-name-placeholder')}
-                    value={workflowName}
-                    onChange={(value) => {
-                      setWorkflowName(value);
-                      if (nameError) {
-                        setNameError('');
-                      }
-                    }}
-                  />
-                  {nameError && (
-                    <Typography
-                      as="p"
-                      className="tw:m-0 tw:mt-1 tw:text-error-primary"
-                      size="text-xs">
-                      {nameError}
-                    </Typography>
-                  )}
-                </div>
-                <div>
-                  <Typography
-                    as="p"
-                    className="tw:m-0 tw:mb-1.5 tw:text-sm tw:font-medium tw:text-secondary">
-                    {t('label.description')}
-                  </Typography>
-                  <TextArea
-                    data-testid="workflow-description"
-                    isDisabled={isSubmitting}
-                    placeholder={t('label.description')}
-                    rows={4}
-                    value={description}
-                    onChange={setDescription}
-                  />
-                </div>
+                <Input
+                  isRequired
+                  autoComplete="off"
+                  data-testid="workflow-name"
+                  hint={nameError || undefined}
+                  isDisabled={isSubmitting}
+                  isInvalid={!!nameError}
+                  label={t('label.workflow-name')}
+                  placeholder={t('label.workflow-name-placeholder')}
+                  value={workflowName}
+                  onChange={(value) => {
+                    setWorkflowName(value);
+                    if (nameError) {
+                      setNameError('');
+                    }
+                  }}
+                />
+                <Input
+                  autoComplete="off"
+                  data-testid="workflow-display-name"
+                  isDisabled={isSubmitting}
+                  label={t('label.display-name')}
+                  placeholder={t('message.enter-display-name')}
+                  value={workflowDisplayName}
+                  onChange={setWorkflowDisplayName}
+                />
+                <TextArea
+                  data-testid="workflow-description"
+                  isDisabled={isSubmitting}
+                  label={t('label.description')}
+                  placeholder={t('label.description')}
+                  rows={4}
+                  value={description}
+                  onChange={setDescription}
+                />
               </div>
             </SlideoutMenu.Content>
             <SlideoutMenu.Footer className="tw:shadow-none tw:p-0">

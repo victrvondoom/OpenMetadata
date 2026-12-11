@@ -71,7 +71,13 @@ type TypographyWeight = 'regular' | 'medium' | 'semibold' | 'bold';
  * `brand` is link-coloured text; inside a link it keeps a truncated name, and
  * its "…", in the link colour the `prose` wrapper would otherwise reset.
  */
-type TypographyColor = 'secondary' | 'success' | 'warning' | 'danger' | 'brand';
+type TypographyColor =
+  | 'secondary'
+  | 'quaternary'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'brand';
 
 type EllipsisRows = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -189,12 +195,22 @@ const weightClasses: Record<TypographyWeight, string> = {
 // `className="tw:text-tertiary"` workaround this prop replaces.
 const colorClasses: Record<TypographyColor, string> = {
   secondary: 'tw:text-tertiary',
+  quaternary: 'tw:text-quaternary',
   success: 'tw:text-success-primary',
   warning: 'tw:text-warning-primary',
   danger: 'tw:text-error-primary',
   brand: 'tw:text-brand-secondary',
 };
 
+/**
+ * **Semantics:** all text goes through `Typography`; `as` sets the element (`h1`–`h6`, `p`,
+ * `span`), `size`/`weight`/`color` set the look. Follow **Foundations/Typography rules**:
+ * 14/400 by default, 12px for metadata, 600 for every heading, never `weight="bold"`.
+ *
+ * **In AI mode:** most text is `text-sm`, then `text-xs`. The everyday pairs are
+ * a title (`text-sm` semibold or medium) over a meta line (`text-xs`, `color="secondary"`), and
+ * `ellipsis={{ rows: 2 }}` on descriptions.
+ */
 export const Typography = forwardRef<HTMLElement, Omit<TypographyProps, 'ref'>>(
   function Typography(props, ref) {
     const {

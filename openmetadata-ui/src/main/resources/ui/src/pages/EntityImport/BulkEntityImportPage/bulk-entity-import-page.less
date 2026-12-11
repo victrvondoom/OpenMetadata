@@ -14,13 +14,6 @@
 @import '../../../styles/components/om-rdg.less';
 @import '../../../styles/variables.less';
 
-.reserve-right-sidebar {
-  .import-footer {
-    // Right side padding 20 + 64 width of sidebar
-    padding-right: var(--om-space-84);
-  }
-}
-
 .csv-import-page-stack {
   display: flex;
   flex-direction: column;
@@ -91,26 +84,6 @@
   color: var(--tw-color-text-tertiary);
   font-size: var(--om-font-size-13);
   line-height: 18px;
-}
-
-.csv-selected-file-remove {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: var(--om-radius-md);
-  color: var(--tw-color-text-quaternary);
-  cursor: pointer;
-  display: inline-flex;
-  flex-shrink: 0;
-  height: 32px;
-  justify-content: center;
-  padding: 0;
-  width: 32px;
-
-  &:hover {
-    background: var(--tw-color-bg-secondary);
-    color: var(--tw-color-text-secondary);
-  }
 }
 
 .csv-import-processing-wrap {
@@ -659,7 +632,6 @@
   .rdg-cell-required-error,
   .rdg-row[class*='bulk-edit-op-row-'] .rdg-cell-required-error {
     box-shadow: inset 0 0 0 2px var(--tw-color-border-error) !important;
-    position: relative;
 
     &::after {
       align-items: center;
@@ -1482,11 +1454,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-.async-tree-select-list-dropdown {
-  min-width: 400px !important;
-  width: auto !important;
 }
 
 .bulk-edit-description-editor {

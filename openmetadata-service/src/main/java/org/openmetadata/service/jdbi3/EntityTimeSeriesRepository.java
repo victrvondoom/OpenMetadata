@@ -71,6 +71,15 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
     Entity.registerEntity(entityClass, entityType, this);
   }
 
+  /**
+   * The search document field that marks a record deleted, or null when it carries none: its own
+   * {@code deleted} when the schema has one. Read once at registration, from the constructor, so an
+   * override returns a constant.
+   */
+  public String getSearchDeletedField() {
+    return allowedFields.contains(Entity.FIELD_DELETED) ? Entity.FIELD_DELETED : null;
+  }
+
   @Transaction
   public T createNewRecord(T recordEntity, String recordFQN) {
     return createNewRecord(recordEntity, null, recordFQN);
@@ -473,26 +482,12 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
 
   // Search Repository Methods
   // -------------------------
-  public ResultList<T> listFromSearchWithOffset(
-      EntityUtil.Fields fields,
-      SearchListFilter searchListFilter,
-      int limit,
-      int offset,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString)
-      throws IOException {
-    return listFromSearchWithOffset(
-        fields, searchListFilter, limit, offset, searchSortFilter, q, queryString, null);
-  }
-
   /**
-   * Same as {@link #listFromSearchWithOffset(EntityUtil.Fields, SearchListFilter, int, int,
-   * SearchSortFilter, String, String)} but evaluates the caller's policies against the search query,
-   * so a listing cannot return time series documents the caller may not read. Domain conditions such
-   * as {@code hasDomain()} can only be enforced here: {@code RuleEvaluator#hasDomain} short-circuits
-   * to {@code true} for list operations because no single resource is in scope, and relies on this
-   * search-side filtering instead. Passing a {@code null} subject keeps the unfiltered behaviour.
+   * Lists time series documents from search, evaluating the caller's policies against the search
+   * query so a listing cannot return documents the caller may not read. Domain conditions such as
+   * {@code hasDomain()} can only be enforced here: {@code RuleEvaluator#hasDomain} short-circuits to
+   * {@code true} for list operations because no single resource is in scope, and relies on this
+   * search-side filtering instead.
    */
   public ResultList<T> listFromSearchWithOffset(
       EntityUtil.Fields fields,
@@ -556,26 +551,10 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
     }
   }
 
-  @SuppressWarnings("unchecked")
-  public ResultList<T> listLatestFromSearch(
-      EntityUtil.Fields fields,
-      SearchListFilter contentFilter,
-      String groupBy,
-      String q,
-      Integer limit,
-      Integer offset,
-      String sortField,
-      String sortType)
-      throws IOException {
-    return listLatestFromSearch(
-        fields, contentFilter, groupBy, q, limit, offset, sortField, sortType, null);
-  }
-
   /**
-   * Subject-aware variant of {@link #listLatestFromSearch(EntityUtil.Fields, SearchListFilter,
-   * String, String, Integer, Integer, String, String)}. The aggregation that picks the latest
-   * document per group must be filtered by the caller's policies too, otherwise {@code latest=true}
-   * bypasses the filtering applied to the plain listing.
+   * The latest document per group, from search. The aggregation that picks the latest document per
+   * group is filtered by the caller's policies too, otherwise {@code latest=true} would bypass the
+   * filtering applied to the plain listing.
    */
   public ResultList<T> listLatestFromSearch(
       EntityUtil.Fields fields,
@@ -699,7 +678,9 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
 
   static SearchListFilter groupScopeFilter(
       SearchListFilter contentFilter, Set<String> invariantParams) {
-    SearchListFilter scope = new SearchListFilter();
+    // Whether a record's parent is deleted is shared by every record of a group, so the scope
+    // carries the caller's include rather than defaulting to non-deleted.
+    SearchListFilter scope = new SearchListFilter(contentFilter.getInclude());
     for (String param : invariantParams) {
       String value = contentFilter.getQueryParam(param);
       if (value != null) {

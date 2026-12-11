@@ -22,7 +22,14 @@ import {
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Plus } from '@openmetadata/ui-core-components/icons';
+import {
+  Download01,
+  LockUnlocked01,
+  Plus,
+  Restore,
+  Teams,
+  Upload01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, isEmpty, isUndefined } from 'lodash';
@@ -37,17 +44,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as ExportIcon } from '../../../../assets/svg/ic-export.svg';
-import { ReactComponent as ImportIcon } from '../../../../assets/svg/ic-import.svg';
-import { ReactComponent as IconRestore } from '../../../../assets/svg/ic-restore.svg';
-import { ReactComponent as IconTeams } from '../../../../assets/svg/ic-teams.svg';
-import { ReactComponent as IconOpenLock } from '../../../../assets/svg/open-lock.svg';
 import { PAGE_SIZE, ROUTES } from '../../../../constants/constants';
-import {
-  GLOSSARIES_DOCS,
-  ROLE_DOCS,
-  TEAMS_DOCS,
-} from '../../../../constants/docs.constants';
+import { ROLE_DOCS, TEAMS_DOCS } from '../../../../constants/docs.constants';
 import { ExportTypes } from '../../../../constants/Export.constants';
 import {
   GlobalSettingOptions,
@@ -118,7 +116,6 @@ import {
 } from './TeamDetailsV1.interface';
 import { getTabs } from './TeamDetailsV1.utils';
 import TeamHierarchy from './TeamHierarchy';
-import './teams.less';
 import TeamsHeadingLabel from './TeamsHeaderSection/TeamsHeadingLabel.component';
 import TeamsInfo from './TeamsHeaderSection/TeamsInfo.component';
 import { UserTab } from './UserTab/UserTab.component';
@@ -605,7 +602,7 @@ const TeamDetailsV1 = ({
             description={t('message.export-entity-help', {
               entity: t('label.team-lowercase'),
             })}
-            icon={ExportIcon}
+            icon={Download01}
             id="export"
             name={t('label.export')}
           />
@@ -623,7 +620,7 @@ const TeamDetailsV1 = ({
             description={t('message.import-entity-help', {
               entity: t('label.team-lowercase'),
             })}
-            icon={ImportIcon}
+            icon={Upload01}
             id="import-button"
             name={t('label.import')}
           />
@@ -645,7 +642,7 @@ const TeamDetailsV1 = ({
               label: (
                 <ManageButtonItemLabel
                   description={t('message.restore-deleted-team')}
-                  icon={IconRestore}
+                  icon={Restore}
                   id="restore-team-dropdown"
                   name={t('label.restore-entity', {
                     entity: t('label.team'),
@@ -664,7 +661,7 @@ const TeamDetailsV1 = ({
               label: (
                 <ManageButtonItemLabel
                   description={t('message.access-to-collaborate')}
-                  icon={IconOpenLock}
+                  icon={LockUnlocked01}
                   id="open-group-dropdown"
                   name={
                     <Grid className="layout-row layout-grid">
@@ -740,13 +737,13 @@ const TeamDetailsV1 = ({
           )}
           footer={
             <>
-              <Typography as="p">
+              <Typography as="p" color="secondary" size="text-xs">
                 <Transi18next
                   i18nKey="message.refer-to-our-doc"
                   renderElement={
                     <a
                       aria-label={t('label.doc-plural-lowercase')}
-                      href={GLOSSARIES_DOCS}
+                      href={TEAMS_DOCS}
                       rel="noreferrer"
                       target="_blank"
                     />
@@ -1004,9 +1001,13 @@ const TeamDetailsV1 = ({
   );
 
   const teamActionButton = useMemo(() => {
-    const canManageTeamMembership =
+    const isMembershipTeam =
       !isOrganization && !isUndefined(currentUser) && isGroupType;
-    const joinTeamButton = (Boolean(currentTeam.isJoinable) || isAdminUser) && (
+    // Only admins join or leave a team that is not joinable, as the server enforces.
+    const canChangeOwnMembership =
+      Boolean(currentTeam.isJoinable) || isAdminUser;
+    const canManageTeamMembership = isMembershipTeam && canChangeOwnMembership;
+    const joinTeamButton = (
       <Button color="primary" data-testid="join-teams" onClick={joinTeam}>
         {t('label.join-team')}
       </Button>
@@ -1031,9 +1032,11 @@ const TeamDetailsV1 = ({
     );
   }, [
     currentUser,
+    currentTeam.isJoinable,
     isAlreadyJoinedTeam,
     isGroupType,
     isAdminUser,
+    isOrganization,
     joinTeam,
     deleteUserHandler,
   ]);
@@ -1056,7 +1059,7 @@ const TeamDetailsV1 = ({
                 contrastBorder={false}
                 placeholder={
                   <>
-                    <IconTeams className="text-primary" width={20} />
+                    <Teams className="text-primary" size={20} />
                   </>
                 }
                 size="md"
@@ -1068,12 +1071,10 @@ const TeamDetailsV1 = ({
                 updateTeamHandler={updateTeamHandler}
               />
 
-              <div className="d-flex flex-1 items-center justify-end w-min-0">
-                <LearningIcon
-                  pageId={LEARNING_PAGE_IDS.TEAMS}
-                  title={t('label.team-plural')}
-                />
-              </div>
+              <LearningIcon
+                pageId={LEARNING_PAGE_IDS.TEAMS}
+                title={t('label.team-plural')}
+              />
             </div>
 
             <Box
@@ -1221,9 +1222,9 @@ const TeamDetailsV1 = ({
 
   const tabsChildrenRender = useCallback(
     (key: TeamsPageTab) => (
-      <Grid className="layout-row layout-grid teams-tabs-content-container">
+      <Grid className="layout-row layout-grid teams-tabs-content-container tw:w-full">
         <Grid.Item
-          className="layout-column teams-scroll-component"
+          className="layout-column teams-scroll-component no-scrollbar tw:max-h-[calc(100vh-120px)] tw:w-full tw:overflow-y-scroll tw:px-5 tw:py-2"
           span={previewAsset ? 18 : 24}>
           {isFetchingAdvancedDetails ? <Loader /> : getTabChildren(key)}
         </Grid.Item>
@@ -1331,7 +1332,7 @@ const TeamDetailsV1 = ({
   }
 
   return (
-    <div className="teams-layout">
+    <div className="teams-layout tw:-my-3">
       <Box
         className="h-full"
         data-testid="team-details-container"
@@ -1363,7 +1364,7 @@ const TeamDetailsV1 = ({
           </Tabs.List>
           {allTabs.map(({ key, children }) => (
             <Tabs.Panel
-              className="tw:rounded-xl tw:bg-primary"
+              className="tw:rounded-xl tw:bg-surface"
               id={key}
               key={key}>
               {children}

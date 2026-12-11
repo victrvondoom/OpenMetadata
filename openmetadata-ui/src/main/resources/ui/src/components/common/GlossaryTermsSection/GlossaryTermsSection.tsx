@@ -11,10 +11,13 @@
  *  limitations under the License.
  */
 import {
+  Box,
   Button,
+  ButtonUtility,
   GlossaryTag,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Edit01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -26,10 +29,8 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { updateEntityField } from '../../../utils/EntityUpdateUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import GlossaryTermPicker from '../GlossaryTermPicker/GlossaryTermPicker';
-import { EditIconButton } from '../IconButtons/EditIconButton';
 import Loader from '../Loader/Loader';
 import { GlossaryTermsSectionProps } from './GlossaryTermsSection.interface';
-import './GlossaryTermsSection.less';
 
 const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
   tags = [],
@@ -138,12 +139,10 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
           isOpen={isEditing}
           multiple={entityRules.canAddMultipleGlossaryTerm}
           renderTrigger={({ toggle }) => (
-            <EditIconButton
-              newLook
+            <ButtonUtility
               data-testid="edit-glossary-terms"
-              disabled={false}
-              size="small"
-              title={t('label.edit-entity', {
+              icon={Edit01}
+              tooltip={t('label.edit-entity', {
                 entity: t('label.glossary-term-plural'),
               })}
               onClick={toggle}
@@ -185,7 +184,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
 
     return (
       <div className="glossary-terms-display">
-        <div className="glossary-terms-list">
+        <Box className="glossary-terms-list" gap={2} wrap="wrap">
           {(showAllTerms
             ? glossaryTerms
             : glossaryTerms.slice(0, maxVisibleGlossaryTerms)
@@ -218,7 +217,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
                   )}`}
             </Button>
           )}
-        </div>
+        </Box>
       </div>
     );
   }, [
@@ -232,15 +231,20 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
 
   return (
     <div
-      className="glossary-terms-section"
+      className="glossary-terms-section tw:border-b-[0.6px] tw:border-subtle"
       data-testid="KnowledgePanel.GlossaryTerms">
-      <div className="glossary-terms-header">
+      <Box
+        align="center"
+        className="glossary-terms-header tw:mb-3 tw:px-3.5"
+        gap={2}>
         <Typography size="text-xs" weight="semibold">
           {t('label.glossary-term-plural')}
         </Typography>
         {editButton}
-      </div>
-      <div className="glossary-terms-content" data-testid="glossary-container">
+      </Box>
+      <div
+        className="glossary-terms-content tw:px-3.5 tw:pb-4"
+        data-testid="glossary-container">
         {glossaryTermsContent}
       </div>
     </div>

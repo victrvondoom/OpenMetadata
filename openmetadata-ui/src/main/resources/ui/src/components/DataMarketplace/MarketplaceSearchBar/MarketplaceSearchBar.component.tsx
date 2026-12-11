@@ -16,12 +16,14 @@ import {
   SelectPopover,
   Tooltip,
 } from '@openmetadata/ui-core-components';
-import { Search } from '@openmetadata/ui-core-components/icons';
+import {
+  Search,
+  Suggestions02,
+  SuggestionsActive as IconSuggestionsActive,
+} from '@openmetadata/ui-core-components/icons';
 import { debounce } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconSuggestionsActive } from '../../../assets/svg/ic-suggestions-active.svg';
-import { ReactComponent as IconSuggestionsBlue } from '../../../assets/svg/ic-suggestions-blue.svg';
 import { useMarketplaceRecentSearches } from '../../../hooks/useMarketplaceRecentSearches';
 import { useSearchStore } from '../../../hooks/useSearchStore';
 import MarketplaceSearchResults from '../MarketplaceSearchResults/MarketplaceSearchResults.component';
@@ -114,12 +116,15 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
                 {isNLPActive ? (
                   <IconSuggestionsActive />
                 ) : (
-                  <IconSuggestionsBlue />
+                  <Suggestions02
+                    className="tw:text-fg-brand-primary"
+                    size={14}
+                  />
                 )}
               </button>
             </Tooltip>
           ) : (
-            <Search className="tw:size-4 tw:text-text-tertiary" />
+            <Search className="tw:text-text-tertiary" size={20} />
           )}
         </div>
         <Input

@@ -20,6 +20,7 @@ import {
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 
 import { AxiosError } from 'axios';
@@ -27,7 +28,6 @@ import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ReactComponent as IconDelete } from '../../../../assets/svg/ic-delete.svg';
 import { INITIAL_PAGING_VALUE } from '../../../../constants/constants';
 import { BOTS_DOCS } from '../../../../constants/docs.constants';
 import { GlobalSettingsMenuCategory } from '../../../../constants/GlobalSettings.constants';
@@ -66,7 +66,6 @@ import Table from '../../../common/Table/TableV2';
 import TitleBreadcrumb from '../../../common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageHeader from '../../../PageHeader/PageHeader.component';
-import './bot-list-v1.less';
 import { BotListV1Props } from './BotListV1.interfaces';
 
 const BOT_SEARCH_PAGE_SIZE = 100;
@@ -110,6 +109,7 @@ const BotListV1 = ({
   const [searchedData, setSearchedData] = useState<Bot[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const latestSearchRequest = useRef(0);
+  const latestBotsRequest = useRef(0);
   const botsByUserNameRef = useRef<Map<string, Bot>>(new Map());
   const botMapLoadPromiseRef = useRef<Promise<void> | null>(null);
 
@@ -184,7 +184,8 @@ const BotListV1 = ({
               'name.keyword',
               'displayName.keyword',
               'fullyQualifiedName.keyword',
-              'email.keyword',
+              // Search refuses queries on email fields from anyone but admins.
+              ...(isAdminUser ? ['email.keyword'] : []),
             ].map((field) => ({
               wildcard: {
                 [field]: { value: wildcardPattern, case_insensitive: true },
@@ -251,6 +252,7 @@ const BotListV1 = ({
     showDeleted?: boolean,
     pagingOffset?: Partial<Paging>
   ) => {
+    const requestId = ++latestBotsRequest.current;
     try {
       setLoading(true);
       const { data, paging } = await getBots({
@@ -259,6 +261,9 @@ const BotListV1 = ({
         limit: pageSize,
         include: showDeleted ? Include.Deleted : Include.NonDeleted,
       });
+      if (requestId !== latestBotsRequest.current) {
+        return;
+      }
       const activeSearchTerm = searchTerm.trim();
 
       handlePagingChange(paging);
@@ -270,9 +275,13 @@ const BotListV1 = ({
       }
       setHandleErrorPlaceholder(!showDeleted && isEmpty(data));
     } catch (error) {
-      showErrorToast((error as AxiosError).message);
+      if (requestId === latestBotsRequest.current) {
+        showErrorToast((error as AxiosError).message);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestBotsRequest.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -293,7 +302,7 @@ const BotListV1 = ({
           return (
             <Link data-testid={`bot-link-${name}`} to={getBotsPath(fqn)}>
               <Typography
-                className="text-ellipsis bot-link tw:text-primary"
+                className="text-ellipsis bot-link tw:text-link"
                 ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}>
                 {renderHighlightedText(highlightSearchText(name, searchTerm))}
               </Typography>
@@ -330,16 +339,15 @@ const BotListV1 = ({
           const isDisabled = !isAdminUser || isSystemBot;
 
           return (
-            <Tooltip arrow placement="top right" title={title}>
-              <ButtonUtility
-                color="tertiary"
-                data-testid={`bot-delete-${record.name}`}
-                icon={IconDelete}
-                isDisabled={isDisabled}
-                size="sm"
-                onClick={() => setSelectedUser(record)}
-              />
-            </Tooltip>
+            <ButtonUtility
+              data-testid={`bot-delete-${record.name}`}
+              icon={Trash01}
+              isDisabled={isDisabled}
+              size="lg"
+              tooltip={title}
+              tooltipPlacement="top right"
+              onClick={() => setSelectedUser(record)}
+            />
           );
         },
       },
@@ -356,10 +364,6 @@ const BotListV1 = ({
     cursorType,
   }: PagingHandlerParams) => {
     if (cursorType) {
-      fetchBots(false, {
-        [cursorType]: paging[cursorType],
-        total: paging.total,
-      } as Paging);
       handlePageChange(
         currentPage,
         { cursorType, cursorValue: paging[cursorType] },

@@ -18,13 +18,16 @@ import {
   ButtonGroupItem,
   Dropdown,
   Grid,
+  selectedTriggerClassName,
 } from '@openmetadata/ui-core-components';
+import { WeeklyEmailPreferences } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { map } from 'lodash';
-import { Key, useCallback, useEffect, useState } from 'react';
+import { has, map } from 'lodash';
+import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as FilterIcon } from '../../../assets/svg/filter.svg';
+import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
 import {
+  ALL_EXECUTIONS_KEY,
   EXECUTION_FILTER_RANGE,
   MenuOptions,
 } from '../../../constants/execution.constants';
@@ -34,7 +37,12 @@ import {
   SEGMENT_TOGGLE_ITEM_CLASS,
 } from '../../../constants/SegmentToggle.constants';
 import { PipelineStatus, Task } from '../../../generated/entity/data/pipeline';
-import { getPipelineStatus } from '../../../rest/pipelineAPI';
+import { usePaging } from '../../../hooks/paging/usePaging';
+import { useTableFilters } from '../../../hooks/useTableFilters';
+import {
+  getAllPipelineStatuses,
+  getPipelineStatus,
+} from '../../../rest/pipelineAPI';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import {
   getCurrentMillis,
@@ -42,6 +50,7 @@ import {
 } from '../../../utils/date-time/DateTimeUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DateRangeFilter from '../../common/DateRangeFilter/DateRangeFilter';
+import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import ListView from './ListView/ListViewTab.component';
 import TreeViewTab from './TreeView/TreeViewTab.component';
 
@@ -50,41 +59,129 @@ interface ExecutionProps {
   tasks: Task[];
 }
 
+const EXECUTION_URL_FILTERS: {
+  search: string | null;
+  taskStatus: string | null;
+} = {
+  search: null,
+  taskStatus: null,
+};
+
 const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
   const { t } = useTranslation();
   const [view, setView] = useState(PIPELINE_EXECUTION_TABS.LIST_VIEW);
-  const [searchValue, setSearchValue] = useState<string>('');
   const [executions, setExecutions] = useState<Array<PipelineStatus>>();
   const [datesSelected, setDatesSelected] = useState<boolean>(false);
   const [startTime, setStartTime] = useState(() =>
     getEpochMillisForPastDays(EXECUTION_FILTER_RANGE.last365days.days)
   );
   const [endTime, setEndTime] = useState(() => getCurrentMillis());
-  const [status, setStatus] = useState(MenuOptions.all);
+  const { filters, setFilters } = useTableFilters(EXECUTION_URL_FILTERS);
   const [isLoading, setIsLoading] = useState(true);
+  const {
+    currentPage,
+    paging,
+    pageSize,
+    handlePagingChange,
+    handlePageChange,
+    handlePageSizeChange,
+    showPagination,
+    pagingCursor,
+  } = usePaging();
 
-  const fetchPipelineStatus = async (startRange: number, endRange: number) => {
-    try {
-      setIsLoading(true);
+  const isListView = view === PIPELINE_EXECUTION_TABS.LIST_VIEW;
+  const searchValue = filters.search ?? '';
+  const statusKey = (
+    filters.taskStatus && has(MenuOptions, filters.taskStatus)
+      ? filters.taskStatus
+      : ALL_EXECUTIONS_KEY
+  ) as keyof typeof MenuOptions;
+  const status = MenuOptions[statusKey];
+  const isStatusFiltered = status !== MenuOptions.all;
 
-      const response = await getPipelineStatus(pipelineFQN, {
-        startTs: startRange,
-        endTs: endRange,
-      });
-      setExecutions(response.data);
-    } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('message.fetch-pipeline-status-error')
+  const loadExecutions = useCallback(
+    (read: (signal: AbortSignal) => Promise<PipelineStatus[]>) => {
+      // A superseded read must not land last.
+      const controller = new AbortController();
+      const { signal } = controller;
+      const run = async () => {
+        try {
+          setIsLoading(true);
+          const statuses = await read(signal);
+          if (!signal.aborted) {
+            setExecutions(statuses);
+          }
+        } catch (error) {
+          if (!signal.aborted) {
+            showErrorToast(
+              error as AxiosError,
+              t('message.fetch-pipeline-status-error')
+            );
+          }
+        } finally {
+          if (!signal.aborted) {
+            setIsLoading(false);
+          }
+        }
+      };
+      run();
+
+      return () => controller.abort();
+    },
+    [t]
+  );
+
+  const readListPage = useCallback(
+    async (signal: AbortSignal) => {
+      const { cursorType, cursorValue } = pagingCursor;
+      const response = await getPipelineStatus(
+        pipelineFQN,
+        {
+          startTs: startTime,
+          endTs: endTime,
+          limit: pageSize,
+          search: searchValue || undefined,
+          taskStatus: isStatusFiltered ? statusKey : undefined,
+          ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
+        },
+        signal
       );
-    } finally {
-      setIsLoading(false);
-    }
-  };
+      if (!signal.aborted) {
+        handlePagingChange(response.paging);
+      }
+
+      return response.data;
+    },
+    [
+      pipelineFQN,
+      startTime,
+      endTime,
+      pageSize,
+      searchValue,
+      isStatusFiltered,
+      statusKey,
+      pagingCursor,
+      handlePagingChange,
+    ]
+  );
+
+  const resetPaging = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
 
   const handleMenuClick = useCallback(
-    (key: Key) => setStatus(MenuOptions[key as keyof typeof MenuOptions]),
-    []
+    (key: Key) => {
+      setFilters({
+        taskStatus: key === ALL_EXECUTIONS_KEY ? null : String(key),
+      });
+      resetPaging();
+    },
+    [setFilters, resetPaging]
   );
 
   const onDateChange = (range?: { startTs: number; endTs: number }) => {
@@ -94,15 +191,91 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
         getEpochMillisForPastDays(EXECUTION_FILTER_RANGE.last365days.days)
     );
     setEndTime(range?.endTs ?? getCurrentMillis());
+    resetPaging();
   };
+
+  const handleSearch = useCallback(
+    (value: string) => {
+      setFilters({ search: value || null });
+      resetPaging();
+    },
+    [setFilters, resetPaging]
+  );
+
+  const handleListPageChange = useCallback(
+    ({ currentPage, cursorType }: PagingHandlerParams) => {
+      if (currentPage === INITIAL_PAGING_VALUE) {
+        resetPaging();
+      } else if (cursorType) {
+        handlePageChange(
+          currentPage,
+          { cursorType, cursorValue: paging[cursorType] },
+          pageSize
+        );
+      }
+    },
+    [handlePageChange, resetPaging, paging, pageSize]
+  );
+
+  const listPagination = useMemo(
+    () => ({
+      currentPage,
+      isLoading,
+      pageSize,
+      paging,
+      pagingHandler: handleListPageChange,
+      onShowSizeChange: handlePageSizeChange,
+      showPagination,
+    }),
+    [
+      currentPage,
+      isLoading,
+      pageSize,
+      paging,
+      handleListPageChange,
+      handlePageSizeChange,
+      showPagination,
+    ]
+  );
 
   useEffect(() => {
-    fetchPipelineStatus(startTime, endTime);
-  }, [pipelineFQN, datesSelected, startTime, endTime]);
+    // A filter reset moves the page before the URL cursor follows it, the first
+    // page never carries a cursor, and a later page cannot be read without one.
+    const isUrlOnPage = Number(pagingCursor.currentPage) === currentPage;
+    const isLaterPage = currentPage > INITIAL_PAGING_VALUE;
+    const hasCursor = Boolean(pagingCursor.cursorValue);
+    if (!isListView || !isUrlOnPage) {
+      return;
+    }
+    if (isLaterPage !== hasCursor) {
+      resetPaging();
 
-  const handleSearch = (value: string) => {
-    setSearchValue(value);
-  };
+      return;
+    }
+
+    return loadExecutions(readListPage);
+  }, [
+    isListView,
+    pagingCursor,
+    currentPage,
+    loadExecutions,
+    readListPage,
+    resetPaging,
+  ]);
+
+  useEffect(() => {
+    if (isListView) {
+      return;
+    }
+
+    return loadExecutions((signal) =>
+      getAllPipelineStatuses(
+        pipelineFQN,
+        { startTs: startTime, endTs: endTime },
+        signal
+      )
+    );
+  }, [pipelineFQN, isListView, startTime, endTime, loadExecutions]);
 
   return (
     <div
@@ -127,6 +300,7 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
               onSelectionChange={(keys) => {
                 const selected = [...keys][0];
                 if (selected) {
+                  setExecutions(undefined);
                   setView(selected as PIPELINE_EXECUTION_TABS);
                 }
               }}>
@@ -148,17 +322,23 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
               itemClassName="layout-space-item">
               <Dropdown.Root>
                 <Button
-                  className="tw:text-brand-secondary tw:after:outline-brand"
+                  className={
+                    isStatusFiltered
+                      ? selectedTriggerClassName(true)
+                      : undefined
+                  }
                   color="secondary"
                   data-testid="status-button"
-                  iconLeading={<FilterIcon height={12} width={12} />}
+                  iconLeading={WeeklyEmailPreferences}
                   size="sm">
-                  {status === MenuOptions.all ? t('label.status') : status}
+                  {isStatusFiltered ? status : t('label.status')}
                 </Button>
                 <Dropdown.Popover className="tw:w-auto" placement="bottom">
                   <Dropdown.Menu
+                    disallowEmptySelection
                     aria-label={t('label.status')}
-                    selectionMode="none"
+                    selectedKeys={[statusKey]}
+                    selectionMode="single"
                     onAction={handleMenuClick}>
                     {map(MenuOptions, (value, key) => (
                       <Dropdown.Item id={key} key={key}>
@@ -188,8 +368,8 @@ const ExecutionsTab = ({ pipelineFQN, tasks }: ExecutionProps) => {
               executions={executions}
               handleSearch={handleSearch}
               loading={isLoading}
+              pagination={listPagination}
               searchString={searchValue}
-              status={status}
             />
           ) : (
             <TreeViewTab

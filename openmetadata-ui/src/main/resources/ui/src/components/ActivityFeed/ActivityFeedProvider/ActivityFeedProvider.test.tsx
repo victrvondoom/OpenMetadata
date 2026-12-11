@@ -11,43 +11,29 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Profiler } from 'react';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
+import { Task } from '../../../generated/entity/tasks/task';
 import { ReactionType } from '../../../generated/type/reaction';
 import {
   DummyActivityCommentComponent,
   DummyActivityDrawerComponent,
-  DummyActivityFeedComponent,
-  DummyActivityFilterSwitchComponent,
   DummyActivityReactionComponent,
   DummyActivityReactionSyncComponent,
   DummyActivityReplyEditComponent,
   DummyChildrenComponent,
   DummyChildrenDeletePostComponent,
-  DummyChildrenEntityComponent,
-  DummyChildrenTaskCloseComponent,
-  DummyChildrenTaskMentionsComponent,
   DummyConversationReactionComponent,
   DummyEntityActivityFeedComponent,
-  DummyFollowingActivityComponent,
   DummySetActiveActivityComponent,
-  DummyTaskListStateComponent,
 } from '../../../mocks/ActivityFeedProvider.mock';
 import { mockUserData } from '../../../mocks/MyDataPage.mock';
 import {
   addActivityReaction,
   createActivityReply,
-  getActivityEvents,
   getEntityActivityByFqn,
-  getFollowingActivityFeed,
-  getMyActivityFeed,
   listActivityReplies,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
@@ -61,9 +47,15 @@ import {
   listConversations,
   patchConversationReply,
 } from '../../../rest/conversationsAPI';
-import { listMyVisibleTasks, listTasks } from '../../../rest/tasksAPI';
+import { addTaskComment, listMyVisibleTasks } from '../../../rest/tasksAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import ActivityFeedProvider from './ActivityFeedProvider';
+import ActivityFeedProvider, {
+  useActivityFeedActions,
+  useActivityFeedProvider,
+} from './ActivityFeedProvider';
+import { useFeedActions } from './useFeedActions';
+import { useFeedTasks } from './useFeedLists';
 
 const mockUseApplicationStore = jest.fn(() => ({
   currentUser: mockUserData,
@@ -91,12 +83,7 @@ jest.mock('../../../rest/activityAPI', () => ({
     reactions: [{ reactionType: 'thumbsUp', user: { id: 'user-1' } }],
   }),
   createActivityReply: jest.fn(),
-  getActivityEvents: jest.fn().mockResolvedValue({ data: [], paging: {} }),
-  getFollowingActivityFeed: jest
-    .fn()
-    .mockResolvedValue({ data: [], paging: {} }),
   getEntityActivityByFqn: jest.fn().mockResolvedValue({ data: [], paging: {} }),
-  getMyActivityFeed: jest.fn().mockResolvedValue({ data: [], paging: {} }),
   getUserActivity: jest.fn().mockResolvedValue({ data: [], paging: {} }),
   listActivityReplies: jest
     .fn()
@@ -133,10 +120,6 @@ jest.mock('../../../rest/tasksAPI', () => ({
     Closed: 'closed',
     Open: 'open',
   },
-}));
-
-jest.mock('../../../rest/incidentManagerAPI', () => ({
-  getListTestCaseIncidentByStateId: jest.fn(),
 }));
 
 jest.mock('../../../utils/EntityPureUtils', () => ({
@@ -190,105 +173,64 @@ describe('ActivityFeedProvider', () => {
     });
   });
 
-  it('shows loading while task data is pending', async () => {
-    (listMyVisibleTasks as jest.Mock).mockReturnValueOnce(
-      new Promise(() => undefined)
-    );
-
-    render(
-      <ActivityFeedProvider>
-        <DummyChildrenComponent />
-      </ActivityFeedProvider>
-    );
-
-    expect(screen.getByTestId('loading')).toBeInTheDocument();
-  });
-
-  it('uses the task API for open and closed task filters', async () => {
-    const { rerender } = render(
-      <ActivityFeedProvider>
-        <DummyChildrenComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() => expect(listMyVisibleTasks).toHaveBeenCalled());
-
-    rerender(
-      <ActivityFeedProvider>
-        <DummyChildrenTaskCloseComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() =>
-      expect(listMyVisibleTasks).toHaveBeenCalledWith(
-        expect.objectContaining({ after: 'after-234', statusGroup: 'closed' })
-      )
-    );
-  });
-
-  it('status-filters mentioned tasks like every other task branch', async () => {
-    // The MENTIONS branch spread `common` instead of `scoped`, dropping
-    // statusGroup, so the My Tasks widget listed closed tasks under Mentions.
-    render(
-      <ActivityFeedProvider>
-        <DummyChildrenTaskMentionsComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() =>
-      expect(listTasks).toHaveBeenCalledWith(
-        expect.objectContaining({
-          mentionedUser: 'admin',
-          statusGroup: 'open',
-        })
-      )
-    );
-  });
-
-  it('lists the entity conversations, including those on its fields', async () => {
-    render(
-      <ActivityFeedProvider>
-        <DummyChildrenEntityComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() =>
-      expect(listConversations).toHaveBeenCalledWith(
-        expect.objectContaining({
-          entityLink: '<#E::table::admin>',
-          includeFields: true,
-        })
-      )
-    );
-  });
-
-  it('posts a conversation reply through the conversation API', async () => {
+  it('posts a conversation reply and shows it in the cached conversation list', async () => {
+    (listConversations as jest.Mock).mockResolvedValue({
+      data: [{ id: '123', replyCount: 0, replies: [] }],
+      paging: {},
+    });
     (createConversationReply as jest.Mock).mockResolvedValue(activityReply);
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyChildrenComponent />
       </ActivityFeedProvider>
     );
-    fireEvent.click(await screen.findByTestId('post-feed'));
 
     await waitFor(() =>
-      expect(createConversationReply).toHaveBeenCalledWith('123', {
-        message: 'New Post Feed added',
-      })
+      expect(screen.getByTestId('conversation-rows')).toHaveTextContent('123:0')
     );
+
+    fireEvent.click(screen.getByTestId('post-feed'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('conversation-rows')).toHaveTextContent('123:1')
+    );
+
+    expect(createConversationReply).toHaveBeenCalledWith('123', {
+      message: 'New Post Feed added',
+    });
   });
 
   it('deletes roots and replies through conversation routes', async () => {
+    (listConversations as jest.Mock).mockResolvedValue({
+      data: [
+        { id: '123', replyCount: 0, replies: [] },
+        { id: '789', replyCount: 0, replies: [] },
+      ],
+      paging: {},
+    });
     (deleteConversation as jest.Mock).mockResolvedValue({ id: '123' });
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyChildrenComponent />
       </ActivityFeedProvider>
     );
-    fireEvent.click(await screen.findByTestId('delete-feed'));
 
-    await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith('123'));
+    await waitFor(() =>
+      expect(screen.getByTestId('conversation-rows')).toHaveTextContent(
+        '123:0,789:0'
+      )
+    );
+
+    fireEvent.click(screen.getByTestId('delete-feed'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('conversation-rows')).toHaveTextContent(
+        /^789:0$/
+      )
+    );
+
+    expect(deleteConversation).toHaveBeenCalledWith('123');
 
     rerender(
       <ActivityFeedProvider>
@@ -302,49 +244,11 @@ describe('ActivityFeedProvider', () => {
     );
   });
 
-  it('fetches activity without issuing a conversation request', async () => {
-    (getMyActivityFeed as jest.Mock).mockResolvedValue({
-      data: [activity],
-      paging: {},
-    });
-
-    render(
-      <ActivityFeedProvider>
-        <DummyActivityFeedComponent />
-      </ActivityFeedProvider>
-    );
-
-    expect(await screen.findByTestId('activity-count')).toHaveTextContent('1');
-    expect(listConversations).not.toHaveBeenCalled();
-  });
-
-  it('passes the active domain only to the activity endpoint', async () => {
-    mockUseDomainStore.mockImplementation((selector) =>
-      selector({ activeDomain: 'Engineering' })
-    );
-
-    render(
-      <ActivityFeedProvider>
-        <DummyEntityActivityFeedComponent />
-      </ActivityFeedProvider>
-    );
-
-    await waitFor(() =>
-      expect(getEntityActivityByFqn).toHaveBeenCalledWith(
-        'table',
-        'service.db.schema.table',
-        expect.objectContaining({ domain: 'Engineering' })
-      )
-    );
-
-    expect(listConversations).not.toHaveBeenCalled();
-  });
-
   it('uses dedicated activity reaction routes', async () => {
     (addActivityReaction as jest.Mock).mockResolvedValue(activity);
     (removeActivityReaction as jest.Mock).mockResolvedValue(activity);
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityReactionComponent />
       </ActivityFeedProvider>
@@ -364,131 +268,13 @@ describe('ActivityFeedProvider', () => {
     });
   });
 
-  describe('a first-page task fetch replaces the previous result set', () => {
-    const renderTaskListState = () =>
-      render(
-        <ActivityFeedProvider>
-          <DummyTaskListStateComponent />
-        </ActivityFeedProvider>
-      );
-
-    it('clears the rows and the paging cursor before the new response lands', async () => {
-      (listTasks as jest.Mock).mockResolvedValueOnce({
-        data: [{ id: 'task-open', createdAt: 1 }],
-        paging: { after: 'cursor-1' },
-      });
-
-      renderTaskListState();
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-open'));
-      });
-
-      expect(screen.getByTestId('task-ids')).toHaveTextContent('task-open');
-      expect(screen.getByTestId('paging-after')).toHaveTextContent('cursor-1');
-
-      let resolveClosed!: (value: unknown) => void;
-      (listTasks as jest.Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveClosed = resolve;
-        })
-      );
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-closed'));
-      });
-
-      // Leaving the open rows and `cursor-1` in place is what kept the previous
-      // list on screen and let infinite scroll append the new query's next page
-      // onto it using the old cursor.
-      expect(screen.getByTestId('task-ids')).toBeEmptyDOMElement();
-      expect(screen.getByTestId('paging-after')).toHaveTextContent('none');
-
-      await act(async () => {
-        resolveClosed({
-          data: [{ id: 'task-closed', createdAt: 2 }],
-          paging: { after: 'cursor-2' },
-        });
-      });
-
-      expect(screen.getByTestId('task-ids')).toHaveTextContent('task-closed');
-      expect(screen.getByTestId('paging-after')).toHaveTextContent('cursor-2');
-    });
-
-    // An empty list after a failure must be told apart from an empty result.
-    it('exposes a failed fetch as listError until the next request succeeds', async () => {
-      (listTasks as jest.Mock)
-        .mockRejectedValueOnce({ response: { status: 500 } })
-        .mockResolvedValueOnce({ data: [], paging: {} });
-
-      renderTaskListState();
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-open'));
-      });
-
-      expect(screen.getByTestId('list-error')).toHaveTextContent('500');
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-closed'));
-      });
-
-      expect(screen.getByTestId('list-error')).toHaveTextContent('none');
-    });
-
-    it('ignores a response that resolves after a newer request started', async () => {
-      let resolveFirst!: (value: unknown) => void;
-      let resolveSecond!: (value: unknown) => void;
-
-      (listTasks as jest.Mock)
-        .mockReturnValueOnce(
-          new Promise((resolve) => {
-            resolveFirst = resolve;
-          })
-        )
-        .mockReturnValueOnce(
-          new Promise((resolve) => {
-            resolveSecond = resolve;
-          })
-        );
-
-      renderTaskListState();
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-open'));
-      });
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('fetch-closed'));
-      });
-
-      await act(async () => {
-        resolveSecond({
-          data: [{ id: 'task-closed', createdAt: 2 }],
-          paging: { after: 'cursor-2' },
-        });
-      });
-      await act(async () => {
-        resolveFirst({
-          data: [{ id: 'task-open', createdAt: 1 }],
-          paging: { after: 'cursor-1' },
-        });
-      });
-
-      await waitFor(() =>
-        expect(screen.getByTestId('task-ids')).toHaveTextContent('task-closed')
-      );
-
-      expect(screen.getByTestId('paging-after')).toHaveTextContent('cursor-2');
-    });
-  });
-
   it('loads replies by ActivityEvent ID when an activity opens', async () => {
     (listActivityReplies as jest.Mock).mockResolvedValue({
       data: [activityReply],
       paging: { total: 1 },
     });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
       </ActivityFeedProvider>
@@ -503,18 +289,49 @@ describe('ActivityFeedProvider', () => {
     });
   });
 
+  it("loads every page of an activity's replies, past the first 100", async () => {
+    (listActivityReplies as jest.Mock)
+      .mockResolvedValueOnce({
+        data: [{ ...activityReply, id: 'reply-page-1' }],
+        paging: { after: 'cursor-2' },
+      })
+      .mockResolvedValueOnce({
+        data: [{ ...activityReply, id: 'reply-page-2' }],
+        paging: {},
+      });
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('2')
+    );
+
+    expect(listActivityReplies).toHaveBeenLastCalledWith(activity.id, {
+      limit: 100,
+      after: 'cursor-2',
+    });
+  });
+
   it('posts the first activity reply exactly once and renders it once', async () => {
     (createActivityReply as jest.Mock).mockResolvedValue(activityReply);
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
         <DummyActivityCommentComponent activity={activity} />
       </ActivityFeedProvider>
     );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByTestId('post-comment'));
 
     await waitFor(() =>
-      expect(screen.getByTestId('reply-count')).toHaveTextContent('1')
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
     );
 
     expect(createActivityReply).toHaveBeenCalledTimes(1);
@@ -533,7 +350,7 @@ describe('ActivityFeedProvider', () => {
     );
     (createActivityReply as jest.Mock).mockResolvedValue(activityReply);
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
         <DummyActivityCommentComponent activity={activity} />
@@ -564,7 +381,7 @@ describe('ActivityFeedProvider', () => {
       id: 'reply-2',
     });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
         <DummyActivityCommentComponent activity={activity} />
@@ -596,7 +413,7 @@ describe('ActivityFeedProvider', () => {
       message: 'Edited comment',
     });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
         <DummyActivityReplyEditComponent activity={activity} />
@@ -610,164 +427,51 @@ describe('ActivityFeedProvider', () => {
     );
     fireEvent.click(screen.getByTestId('edit-activity-reply'));
 
-    await waitFor(() => {
-      expect(patchConversationReply).toHaveBeenCalledWith(
-        activity.id,
-        activityReply.id,
-        [{ op: 'replace', path: '/message', value: 'Edited comment' }]
-      );
-    });
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-messages')).toHaveTextContent(
+        /^Edited comment$/
+      )
+    );
+
+    expect(patchConversationReply).toHaveBeenCalledWith(
+      activity.id,
+      activityReply.id,
+      [{ op: 'replace', path: '/message', value: 'Edited comment' }]
+    );
+    expect(listActivityReplies).toHaveBeenCalledTimes(1);
   });
 
-  describe('Activity requests', () => {
-    it('shows loading while an activity request is pending', () => {
-      (getMyActivityFeed as jest.Mock).mockReturnValueOnce(
-        new Promise(() => undefined)
-      );
-
-      render(
-        <ActivityFeedProvider>
-          <DummyActivityFeedComponent />
-        </ActivityFeedProvider>
-      );
-
-      expect(screen.getByTestId('activity-loading')).toBeInTheDocument();
+  it('removes a deleted activity reply in place', async () => {
+    (listActivityReplies as jest.Mock).mockResolvedValue({
+      data: [activityReply],
+      paging: { total: 1 },
     });
+    (deleteConversationReply as jest.Mock).mockResolvedValue(undefined);
 
-    it('fetches and displays the following activity feed', async () => {
-      (getFollowingActivityFeed as jest.Mock).mockResolvedValueOnce({
-        data: [activity],
-        paging: {},
-      });
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummySetActiveActivityComponent activity={activity} />
+        <DummyActivityReplyEditComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+    fireEvent.click(screen.getByTestId('delete-activity-reply'));
 
-      await act(async () => {
-        render(
-          <ActivityFeedProvider>
-            <DummyFollowingActivityComponent />
-          </ActivityFeedProvider>
-        );
-      });
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('0')
+    );
 
-      await waitFor(() =>
-        expect(getFollowingActivityFeed).toHaveBeenCalledWith({
-          days: 7,
-          limit: 20,
-        })
-      );
-
-      expect(screen.getByTestId('following-activity-count')).toHaveTextContent(
-        '1'
-      );
-      expect(
-        screen.getByTestId('following-activity-summary')
-      ).toHaveTextContent('Updated tags');
-    });
-
-    it('does not hand-roll the domain on the following activity request', async () => {
-      mockUseDomainStore.mockImplementation((selector) =>
-        selector({ activeDomain: 'finance' })
-      );
-
-      await act(async () => {
-        render(
-          <ActivityFeedProvider>
-            <DummyFollowingActivityComponent />
-          </ActivityFeedProvider>
-        );
-      });
-
-      await waitFor(() =>
-        expect(getFollowingActivityFeed).toHaveBeenCalledWith({
-          days: 7,
-          limit: 20,
-        })
-      );
-
-      expect(getFollowingActivityFeed).not.toHaveBeenCalledWith(
-        expect.objectContaining({ domain: expect.anything() })
-      );
-    });
-
-    it('does not hand-roll the domain on the all-activity request', async () => {
-      mockUseDomainStore.mockImplementation((selector) =>
-        selector({ activeDomain: 'finance' })
-      );
-
-      render(
-        <ActivityFeedProvider>
-          <DummyActivityFilterSwitchComponent />
-        </ActivityFeedProvider>
-      );
-      fireEvent.click(screen.getByTestId('fetch-all'));
-
-      await waitFor(() =>
-        expect(getActivityEvents).toHaveBeenCalledWith({ limit: 20 })
-      );
-
-      expect(getActivityEvents).not.toHaveBeenCalledWith(
-        expect.objectContaining({ domain: expect.anything() })
-      );
-    });
-
-    it('shows an error toast when an activity request fails', async () => {
-      const error = new Error('activity request failed');
-      (getFollowingActivityFeed as jest.Mock).mockRejectedValueOnce(error);
-
-      render(
-        <ActivityFeedProvider>
-          <DummyFollowingActivityComponent />
-        </ActivityFeedProvider>
-      );
-
-      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
-    });
-
-    it('should ignore a superseded activity response when the filter changes', async () => {
-      let resolveSlowRequest!: (value: unknown) => void;
-      (getMyActivityFeed as jest.Mock).mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveSlowRequest = resolve;
-          })
-      );
-      (getFollowingActivityFeed as jest.Mock).mockResolvedValueOnce({
-        data: [activity],
-        paging: {},
-      });
-
-      render(
-        <ActivityFeedProvider>
-          <DummyActivityFilterSwitchComponent />
-        </ActivityFeedProvider>
-      );
-
-      fireEvent.click(screen.getByTestId('fetch-owner'));
-      fireEvent.click(screen.getByTestId('fetch-following'));
-
-      await waitFor(() =>
-        expect(screen.getByTestId('activity-summaries')).toHaveTextContent(
-          'Updated tags'
-        )
-      );
-
-      await act(async () => {
-        resolveSlowRequest({
-          data: [{ ...activity, summary: 'Stale result' }],
-          paging: {},
-        });
-      });
-
-      expect(screen.getByTestId('activity-summaries')).toHaveTextContent(
-        'Updated tags'
-      );
-      expect(screen.getByTestId('activity-summaries')).not.toHaveTextContent(
-        'Stale result'
-      );
-    });
+    expect(deleteConversationReply).toHaveBeenCalledWith(
+      activity.id,
+      activityReply.id
+    );
   });
 
-  it('syncs the selected activity when its reaction changes', async () => {
-    (getMyActivityFeed as jest.Mock).mockResolvedValueOnce({
+  it('writes a reaction into the cached activity list', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce({
       data: [activity],
       paging: {},
     });
@@ -781,7 +485,42 @@ describe('ActivityFeedProvider', () => {
       ],
     });
 
-    render(
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyEntityActivityFeedComponent />
+        <DummyActivityReactionComponent />
+      </ActivityFeedProvider>
+    );
+
+    expect(
+      await screen.findByTestId('entity-activity-reactions')
+    ).toHaveTextContent('0');
+
+    fireEvent.click(screen.getByTestId('add-reaction'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('entity-activity-reactions')).toHaveTextContent(
+        '1'
+      )
+    );
+  });
+
+  it('syncs the selected activity when its reaction changes', async () => {
+    (getEntityActivityByFqn as jest.Mock).mockResolvedValueOnce({
+      data: [activity],
+      paging: {},
+    });
+    (addActivityReaction as jest.Mock).mockResolvedValueOnce({
+      ...activity,
+      reactions: [
+        {
+          reactionType: ReactionType.ThumbsUp,
+          user: { id: 'user-1', type: 'user' },
+        },
+      ],
+    });
+
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityReactionSyncComponent />
       </ActivityFeedProvider>
@@ -813,7 +552,7 @@ describe('ActivityFeedProvider', () => {
       paging: { total: 1 },
     });
 
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
       </ActivityFeedProvider>
@@ -847,7 +586,7 @@ describe('ActivityFeedProvider', () => {
       paging: { total: 1 },
     });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
           activity={activity}
@@ -877,7 +616,7 @@ describe('ActivityFeedProvider', () => {
       .mockRejectedValueOnce(new Error('network'))
       .mockResolvedValueOnce({ data: [activityReply], paging: { total: 1 } });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
           activity={activity}
@@ -902,7 +641,7 @@ describe('ActivityFeedProvider', () => {
 
   // The drawer shows an activity ahead of a thread.
   it('drops the selected activity when a conversation drawer opens', async () => {
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
           activity={activity}
@@ -923,12 +662,44 @@ describe('ActivityFeedProvider', () => {
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('true');
   });
 
+  it("reads a conversation thread's replies page by page", async () => {
+    (listConversationReplies as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { after: 'cursor-2' } })
+      .mockResolvedValueOnce({ data: [], paging: {} });
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 150,
+              replies: [],
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    await waitFor(() =>
+      expect(listConversationReplies).toHaveBeenLastCalledWith('thread-1', {
+        limit: 100,
+        after: 'cursor-2',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('replies-complete')).toHaveTextContent('true')
+    );
+  });
+
   it('keeps the replies loading while a conversation drawer fetches them', async () => {
     (listConversationReplies as jest.Mock).mockReturnValue(
       new Promise(() => undefined)
     );
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
           activity={activity}
@@ -951,6 +722,65 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('posts-loading')).toHaveTextContent('true');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+  });
+
+  it("does not count a conversation's replies as read when reading them fails", async () => {
+    (listConversationReplies as jest.Mock).mockRejectedValueOnce(
+      new Error('boom')
+    );
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 12,
+              replies: [activityReply],
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('posts-loading')).toHaveTextContent('false')
+    );
+
+    expect(listConversationReplies).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('false');
+    expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1');
+  });
+
+  it('reads no replies for a conversation whose row already holds them all', async () => {
+    const replies = [1, 2, 3, 4].map((index) => ({
+      ...activityReply,
+      id: `reply-${index}`,
+    }));
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={
+            {
+              id: 'thread-1',
+              replyCount: 4,
+              replies,
+            } as unknown as Conversation
+          }
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('4');
+    expect(screen.getByTestId('posts-loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('replies-complete')).toHaveTextContent('true');
+    expect(listConversationReplies).not.toHaveBeenCalled();
   });
 
   describe('updateReactions rejection handling', () => {
@@ -965,7 +795,7 @@ describe('ActivityFeedProvider', () => {
       const error = new Error('boom');
       (addConversationReaction as jest.Mock).mockRejectedValueOnce(error);
 
-      render(
+      renderWithQueryClient(
         <ActivityFeedProvider>
           <DummyConversationReactionComponent />
         </ActivityFeedProvider>
@@ -979,7 +809,7 @@ describe('ActivityFeedProvider', () => {
       const error = new Error('boom');
       (addConversationReplyReaction as jest.Mock).mockRejectedValueOnce(error);
 
-      render(
+      renderWithQueryClient(
         <ActivityFeedProvider>
           <DummyConversationReactionComponent />
         </ActivityFeedProvider>
@@ -994,7 +824,7 @@ describe('ActivityFeedProvider', () => {
         conversationReaction
       );
 
-      render(
+      renderWithQueryClient(
         <ActivityFeedProvider>
           <DummyConversationReactionComponent />
         </ActivityFeedProvider>
@@ -1014,7 +844,7 @@ describe('ActivityFeedProvider', () => {
       const error = new Error('boom');
       (addConversationReaction as jest.Mock).mockRejectedValueOnce(error);
 
-      render(
+      renderWithQueryClient(
         <ActivityFeedProvider>
           <DummyConversationReactionComponent />
         </ActivityFeedProvider>
@@ -1027,5 +857,206 @@ describe('ActivityFeedProvider', () => {
         'done'
       );
     });
+  });
+});
+
+const USER_A = { id: 'user-a', name: 'userA', type: 'user' };
+
+const TASK_ASSIGNED_TO_USER_AND_TEAM = {
+  id: 'task-reassign',
+  createdAt: 1,
+  assignees: [USER_A, { id: 'team-b', name: 'teamB', type: 'team' }],
+} as Task;
+
+const getAssigneeNames = (task?: Task) =>
+  (task?.assignees ?? []).map((assignee) => assignee.name).join(',');
+
+const TaskReassignConsumer = () => {
+  const { selectedTask, setActiveTask } = useActivityFeedProvider();
+  const { updateTask, postFeed } = useFeedActions();
+  const { items: tasks } = useFeedTasks({});
+
+  return (
+    <>
+      <button onClick={() => setActiveTask(tasks[0])}>open</button>
+      <button
+        onClick={() =>
+          updateTask({
+            ...TASK_ASSIGNED_TO_USER_AND_TEAM,
+            assignees: [USER_A],
+          })
+        }>
+        reassign
+      </button>
+      <button
+        onClick={() =>
+          updateTask({ id: 'other-task', assignees: [] } as unknown as Task)
+        }>
+        update other
+      </button>
+      <button onClick={() => postFeed('A comment', 'other-task', true)}>
+        comment other
+      </button>
+      <output data-testid="list-assignees">{getAssigneeNames(tasks[0])}</output>
+      <output data-testid="selected-assignees">
+        {getAssigneeNames(selectedTask)}
+      </output>
+    </>
+  );
+};
+
+describe('updateTask keeps the open task drawer in sync', () => {
+  const renderAndOpenTask = async () => {
+    (listMyVisibleTasks as jest.Mock).mockResolvedValue({
+      data: [TASK_ASSIGNED_TO_USER_AND_TEAM],
+      paging: {},
+    });
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <TaskReassignConsumer />
+      </ActivityFeedProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list-assignees')).toHaveTextContent(
+        'userA,teamB'
+      )
+    );
+    fireEvent.click(screen.getByText('open'));
+
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      'userA,teamB'
+    );
+  };
+
+  it('shows the saved assignees in both the list and the open drawer', async () => {
+    await renderAndOpenTask();
+
+    fireEvent.click(screen.getByText('reassign'));
+
+    expect(screen.getByTestId('list-assignees')).toHaveTextContent(/^userA$/);
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      /^userA$/
+    );
+  });
+
+  it('leaves the open drawer alone when a different task is updated', async () => {
+    await renderAndOpenTask();
+
+    fireEvent.click(screen.getByText('update other'));
+
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      'userA,teamB'
+    );
+  });
+
+  it('leaves the open drawer alone when a different task is commented on', async () => {
+    (addTaskComment as jest.Mock).mockResolvedValueOnce({
+      id: 'other-task',
+      assignees: [],
+    });
+    await renderAndOpenTask();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('comment other'));
+    });
+
+    expect(addTaskComment).toHaveBeenCalledWith('other-task', 'A comment');
+    expect(screen.getByTestId('selected-assignees')).toHaveTextContent(
+      'userA,teamB'
+    );
+  });
+});
+
+const SelectionReader = () => {
+  const { selectedActivity, isDrawerOpen } = useActivityFeedProvider();
+
+  return (
+    <output data-testid="selection">
+      {`${selectedActivity?.id ?? 'none'}:${isDrawerOpen}`}
+    </output>
+  );
+};
+
+describe('a selection-only consumer', () => {
+  it('does not re-render when the replies load or a reply is posted', async () => {
+    let resolveReplies!: (value: unknown) => void;
+    (listActivityReplies as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveReplies = resolve;
+      })
+    );
+    (createActivityReply as jest.Mock).mockResolvedValue({
+      ...activityReply,
+      id: 'reply-2',
+    });
+    const onRender = jest.fn();
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <Profiler id="selection" onRender={onRender}>
+          <SelectionReader />
+        </Profiler>
+        <DummySetActiveActivityComponent activity={activity} />
+        <DummyActivityCommentComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
+
+    expect(screen.getByTestId('selection')).toHaveTextContent(
+      `${activity.id}:false`
+    );
+
+    const rendersOnSelect = onRender.mock.calls.length;
+
+    await act(async () => {
+      resolveReplies({ data: [activityReply], paging: { total: 1 } });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+    fireEvent.click(screen.getByTestId('post-comment'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('2')
+    );
+
+    expect(onRender).toHaveBeenCalledTimes(rendersOnSelect);
+  });
+});
+
+const CardActionsReader = () => {
+  useActivityFeedActions();
+  useFeedActions();
+
+  return <span />;
+};
+
+describe('a card that reads only the drawer actions', () => {
+  it('does not re-render when the selection changes', async () => {
+    (listActivityReplies as jest.Mock).mockResolvedValue({
+      data: [activityReply],
+      paging: { total: 1 },
+    });
+    const onRender = jest.fn();
+
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <Profiler id="card" onRender={onRender}>
+          <CardActionsReader />
+        </Profiler>
+        <DummySetActiveActivityComponent activity={activity} />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('set-active'));
+    await waitFor(() =>
+      expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
+    );
+
+    expect(screen.getByTestId('selected-activity-id')).toHaveTextContent(
+      activity.id
+    );
+    expect(onRender).toHaveBeenCalledTimes(1);
   });
 });

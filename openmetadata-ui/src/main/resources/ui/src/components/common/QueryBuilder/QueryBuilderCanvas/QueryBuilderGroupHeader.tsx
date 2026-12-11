@@ -12,7 +12,7 @@
  */
 import {
   Box,
-  Button,
+  ButtonUtility,
   Tab,
   TabList,
   Tabs,
@@ -57,7 +57,7 @@ const QueryBuilderGroupHeader: FC<QueryBuilderGroupHeaderProps> = ({
           }>
           <TabList
             data-testid="advanced-search-conjunction"
-            size="sm"
+            size={preset.conjunctionSize ?? 'sm'}
             type="button-border">
             {conjunctions.map((key) => (
               <Tab
@@ -95,13 +95,13 @@ const QueryBuilderGroupHeader: FC<QueryBuilderGroupHeaderProps> = ({
       />
 
       {canRemove && !readonly && (
-        <Button
-          aria-label={t('label.remove')}
+        <ButtonUtility
           className="tw:ml-auto"
-          color="link-destructive"
+          color="tertiary-destructive"
           data-testid={preset.testIds.delGroup}
-          iconLeading={Trash01}
-          size="sm"
+          icon={Trash01}
+          size="lg"
+          tooltip={t('label.remove')}
           onClick={() => actions.removeGroup(path)}
         />
       )}

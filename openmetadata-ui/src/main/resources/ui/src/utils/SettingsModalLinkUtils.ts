@@ -18,7 +18,10 @@ import { viewToSubPath as membersViewToSubPath } from '../components/discovery/p
 import { viewToSubPath as personasViewToSubPath } from '../components/discovery/personal-space/Profile/tabs/personas/Personas.utils';
 import { UserPageTabs } from '../components/Settings/Users/Users.interface';
 import { AI_APP_MODE } from '../constants/appMode.constants';
-import { ENTITY_PATH } from '../constants/constants';
+import {
+  ENTITY_PATH,
+  FULLSCREEN_QUERY_PARAM_KEY,
+} from '../constants/constants';
 import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
@@ -72,7 +75,7 @@ const {
   EDIT_NOTIFICATION,
   SEARCH_SETTINGS,
 } = GlobalSettingOptions;
-const MEMBER_LISTS: string[] = [USERS, ADMINS, ONLINE_USERS];
+const MEMBER_LISTS: Set<string> = new Set([USERS, ADMINS, ONLINE_USERS]);
 
 // Classic preferences option → platform-settings page id.
 const PREFERENCE_PAGES: Record<string, string> = {
@@ -147,7 +150,7 @@ const mapMembers: HashMapper = ([option, fqn], query) => {
     return name ? withActiveTab(hash, query.get('activeTab')) : hash;
   }
 
-  return MEMBER_LISTS.includes(option) ? `members/${option}` : undefined;
+  return MEMBER_LISTS.has(option) ? `members/${option}` : undefined;
 };
 
 // Sub-paths parsed by the Access Control panel's `hashSubPathToView`.
@@ -290,7 +293,13 @@ const ROOT_HASH_MAPPERS = new Map<string, HashMapper>([
   ],
   ['bots', ([name]) => withSub('bots', name && reencode(name))],
   ['users', mapUser],
-  ['create-user', ([kind]) => (kind === 'bot' ? 'bots/add' : undefined)],
+  [
+    'create-user',
+    ([kind]) =>
+      kind === 'bot'
+        ? 'bots/add'
+        : `members/${membersViewToSubPath({ type: 'user-create' })}`,
+  ],
   [
     'marketplace',
     ([, fqn, action]) =>
@@ -378,5 +387,18 @@ export const getSettingsLink = (path: string): string => {
     );
   }
 
-  return hash === undefined ? path : `${globalThis.location.search}#${hash}`;
+  if (hash === undefined) {
+    return path;
+  }
+  // A fullscreen view (knowledge graph, lineage) stacks above the settings
+  // modal, so keeping `?fullscreen=true` would open the modal hidden behind it.
+  const params = new URLSearchParams(globalThis.location.search);
+  if (!params.has(FULLSCREEN_QUERY_PARAM_KEY)) {
+    return `${globalThis.location.search}#${hash}`;
+  }
+  params.delete(FULLSCREEN_QUERY_PARAM_KEY);
+
+  // Always lead with `?`: a bare `#hash` href keeps the current query
+  // (fullscreen included), and a pathname would gain the router basename twice.
+  return `?${params.toString()}#${hash}`;
 };

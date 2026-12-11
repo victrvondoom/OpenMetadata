@@ -603,14 +603,19 @@ describe('TestSuites component', () => {
     });
   });
 
-  it('should render no data placeholder, if there is no permission', async () => {
+  it('should render the empty state, not a permission screen, when the list API refuses a caller without a view grant', async () => {
     testSuitePermission[Operation.ViewAll] = false;
+    (getListTestSuitesBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
 
     render(<TestSuites />, { wrapper: MemoryRouter });
 
+    expect(await screen.findByTestId('empty-placeholder')).toBeInTheDocument();
+    expect(getListTestSuitesBySearch).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByTestId('permission-error-placeholder')
-    ).toBeInTheDocument();
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 
   it('should render table rows with name, tests, success and owner cells', async () => {
@@ -681,9 +686,9 @@ describe('TestSuites component', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('should not render pagination when showPagination is false', async () => {
+  it('should not render pagination when there are no test suites', async () => {
     (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
-      Promise.resolve({ data: [], paging: { total: 5 } })
+      Promise.resolve({ data: [], paging: { total: 0 } })
     );
 
     render(<TestSuites />);

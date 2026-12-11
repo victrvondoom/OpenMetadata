@@ -24,19 +24,19 @@ import {
   CheckCircleFilled,
   CloseCircleFilled,
   Comment,
+  SuccessfulTests,
+  TotalOccurrences,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, isEqual } from 'lodash';
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import {
   ButtonProps as AriaButtonProps,
   PressEvent,
 } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as TaskCloseIcon } from '../../../assets/svg/ic-close-task.svg';
-import { ReactComponent as TaskOpenIcon } from '../../../assets/svg/ic-open-task.svg';
 import EntityPopOverCard from '../../../components/common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../components/common/PopOverCard/UserPopOverCard';
 import { EntityType } from '../../../enums/entity.enum';
@@ -56,7 +56,6 @@ import {
   formatDateTime,
   getRelativeTime,
 } from '../../../utils/date-time/DateTimeUtils';
-import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../utils/FqnUtils';
 import { getErrorText } from '../../../utils/StringUtils';
@@ -65,23 +64,30 @@ import {
   isRecognizerFeedbackTask,
   isTagsTaskType,
 } from '../../../utils/TaskActionUtils';
+import { getTaskFieldName } from '../../../utils/TaskFieldPathUtils';
 import {
   getTaskDetailPathFromTask,
   getTaskDisplayId,
+  hasVotedInCurrentStage,
+  isAllowedDecider,
   isTaskPendingFurtherApproval,
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
+  getTaskEntityType,
   getTaskResolveBody,
+  getTaskStatusIconClassName,
   isOntologyReviewTask,
 } from '../../../utils/TaskUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import { useCurrentUserIds } from '../../discovery/personal-space/InboxPage/useCurrentUserIds';
 import { getTaskTypeMessageKey } from '../../Entity/Task/MetadataCompletionTask/MetadataCompletionTask.utils';
 import {
   CARD_CONTAINER_CLASS_NAME,
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
 const getTaskRowGapClassName = (
@@ -97,10 +103,7 @@ const getTaskRowGapClassName = (
 };
 
 const getTaskStatusIcon = (status?: TaskEntityStatus) =>
-  status === TaskEntityStatus.Open ? TaskOpenIcon : TaskCloseIcon;
-
-const getReplyCountLabelKey = (commentsCount: number) =>
-  commentsCount === 1 ? 'label.one-reply' : 'label.number-reply-plural';
+  status === TaskEntityStatus.Open ? TotalOccurrences : SuccessfulTests;
 
 const getHasTaskEditAccess = ({
   isAdminUser,
@@ -108,20 +111,26 @@ const getHasTaskEditAccess = ({
   isAssignee,
   isPartOfAssigneeTeam,
   isCreator,
+  hasVoted,
+  isDecider,
 }: {
   isAdminUser?: boolean;
   isTaskApprovalRequest: boolean;
   isAssignee?: boolean;
   isPartOfAssigneeTeam?: boolean;
   isCreator: boolean;
+  hasVoted: boolean;
+  isDecider: boolean;
 }): boolean => {
   const isAdminNonApproval = isAdminUser && !isTaskApprovalRequest;
-
-  return (
+  const canAct =
     isAdminNonApproval ||
     Boolean(isAssignee) ||
-    (Boolean(isPartOfAssigneeTeam) && !isCreator)
-  );
+    (Boolean(isPartOfAssigneeTeam) && !isCreator);
+
+  // A voter waits for the other approvers; the server ignores a second vote in the same stage.
+  // A workflow approval is decided only by its assignees, admins included.
+  return canAct && isDecider && !hasVoted;
 };
 
 interface TaskFeedCardFromTaskProps {
@@ -145,10 +154,11 @@ const TaskFeedCardFromTask = ({
 }: TaskFeedCardFromTaskProps) => {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { setActiveTask, showTaskDrawer } = useActivityFeedProvider();
+  const { setActiveTask, showTaskDrawer } = useActivityFeedActions();
   const { currentUser } = useApplicationStore();
+  const currentUserIds = useCurrentUserIds();
   const { isAdminUser } = useAuth();
-  const isTaskTags = isTagsTaskType(task.type);
+  const isTaskTags = isTagsTaskType(task);
   const isTaskDescription = isDescriptionTaskType(task.type);
   const taskDisplayId = useMemo(
     () => getTaskDisplayId(task.taskId),
@@ -165,7 +175,7 @@ const TaskFeedCardFromTask = ({
 
   const { entityType, entityFQN } = useMemo(
     () => ({
-      entityType: (task.about?.type as EntityType) ?? EntityType.TABLE,
+      entityType: getTaskEntityType(task) ?? EntityType.TABLE,
       entityFQN: task.about?.fullyQualifiedName ?? '',
     }),
     [task.about]
@@ -177,11 +187,7 @@ const TaskFeedCardFromTask = ({
   );
 
   const taskColumnName = useMemo(() => {
-    const columnName = fieldPath
-      ? EntityLink.getTableColumnName(
-          `<#E::${entityType}::${entityFQN}::${fieldPath}>`
-        ) ?? ''
-      : '';
+    const columnName = getTaskFieldName(fieldPath);
 
     if (columnName) {
       return (
@@ -192,7 +198,7 @@ const TaskFeedCardFromTask = ({
     }
 
     return null;
-  }, [entityFQN, entityType, fieldPath, t]);
+  }, [fieldPath, t]);
 
   const handleTaskLinkClick = () => {
     navigate(getTaskDetailPathFromTask(task));
@@ -200,8 +206,10 @@ const TaskFeedCardFromTask = ({
   };
 
   const handleCardClick = useCallback(() => {
-    onTaskClick?.(task);
-  }, [onTaskClick, task]);
+    if (!isActive) {
+      onTaskClick?.(task);
+    }
+  }, [onTaskClick, task, isActive]);
 
   const taskLinkTitleElement = useMemo(
     () =>
@@ -216,9 +224,16 @@ const TaskFeedCardFromTask = ({
               getTaskTypeMessageKey(task) ?? 'label.task'
             )} ${getNameFromFQN(entityFQN)} (${entityType})`}
             onClick={handleTaskLinkClick}>
-            <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
+            <Typography
+              className="m-r-xss task-details-id tw:text-link"
+              size="text-sm"
+              weight="regular">{`#${taskDisplayId} `}</Typography>
 
-            <Typography className="m-r-xss  m-r-xss task-details-entity-link">
+            <Typography
+              className="m-r-xss task-details-entity-link"
+              color="secondary"
+              size="text-sm"
+              weight="regular">
               {t(getTaskTypeMessageKey(task) ?? 'label.task')}
             </Typography>
 
@@ -230,7 +245,10 @@ const TaskFeedCardFromTask = ({
               {getNameFromFQN(entityFQN)}
             </Typography>
 
-            <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
+            <Typography
+              className="p-l-xss entity-type tw:text-link"
+              size="text-sm"
+              weight="semibold">{`(${entityType})`}</Typography>
           </Button>
         </EntityPopOverCard>
       ) : null,
@@ -286,7 +304,7 @@ const TaskFeedCardFromTask = ({
       );
       showSuccessToast(
         isTaskPendingFurtherApproval(updatedTask)
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
       onAfterClose?.();
@@ -347,6 +365,8 @@ const TaskFeedCardFromTask = ({
     isAssignee,
     isPartOfAssigneeTeam,
     isCreator,
+    hasVoted: hasVotedInCurrentStage(task, currentUser),
+    isDecider: isAllowedDecider(task, currentUserIds),
   });
 
   const showReplies = useCallback(() => {
@@ -371,14 +391,13 @@ const TaskFeedCardFromTask = ({
   const renderTaskFooter = () => (
     <Box
       align="center"
-      className="task-feed-card-footer w-full tw:gap-y-3"
+      className="task-feed-card-footer w-full tw:mt-0.5 tw:gap-y-3"
       justify="between"
       wrap="wrap">
       <Box align="center" gap={4}>
         <Box align="center" gap={2} justify="center">
           <ButtonUtility
             aria-label={t('label.reply')}
-            color="tertiary"
             data-testid="task-reply-button"
             icon={Comment}
             size="sm"
@@ -389,9 +408,7 @@ const TaskFeedCardFromTask = ({
               color="link-gray"
               data-testid="replies-count"
               onPress={showReplies}>
-              {t(getReplyCountLabelKey(commentsCount), {
-                number: commentsCount,
-              })}
+              {getReplyCountLabel(commentsCount, t)}
             </Button>
           ) : null}
         </Box>
@@ -409,15 +426,10 @@ const TaskFeedCardFromTask = ({
         <Box gap={4}>
           {canQuickResolve() && (
             <Button
-              className="tw:gap-1.5 tw:text-success-primary tw:hover:text-success-primary"
+              className="tw:gap-1.5 tw:text-success-primary tw:hover:text-success-primary tw:*:data-icon:text-fg-success-primary"
               color="link-gray"
               data-testid="approve-button"
-              iconLeading={
-                <CheckCircleFilled
-                  className="tw:shrink-0 tw:text-fg-success-primary"
-                  size={14}
-                />
-              }
+              iconLeading={CheckCircleFilled}
               size="xs"
               onPress={onTaskResolve}>
               {t('label.approve')}
@@ -428,9 +440,7 @@ const TaskFeedCardFromTask = ({
               className="tw:gap-1.5"
               color="link-destructive"
               data-testid="reject-button"
-              iconLeading={
-                <CloseCircleFilled className="tw:shrink-0" size={14} />
-              }
+              iconLeading={CloseCircleFilled}
               size="xs"
               onPress={onTaskReject}>
               {t('label.reject')}
@@ -475,8 +485,14 @@ const TaskFeedCardFromTask = ({
         <Box align="start" className="tw:w-full tw:min-w-0" direction="col">
           <div className="tw:flex tw:w-full tw:min-w-0 tw:items-center">
             <TaskStatusIcon
-              className="tw:mr-1 tw:size-3.5 tw:shrink-0"
+              className={classNames(
+                'tw:mr-1 tw:shrink-0',
+                getTaskStatusIconClassName(
+                  task.status === TaskEntityStatus.Open
+                )
+              )}
               data-testid={`task-status-icon-${task.status?.toLowerCase()}`}
+              size={14}
             />
             <div className="tw:flex tw:min-w-0 tw:flex-1">
               {taskLinkTitleElement}
@@ -528,4 +544,4 @@ const TaskFeedCardFromTask = ({
   );
 };
 
-export default TaskFeedCardFromTask;
+export default memo(TaskFeedCardFromTask);

@@ -11,12 +11,17 @@
  *  limitations under the License.
  */
 
-import { Box, Grid, Owner, Typography } from '@openmetadata/ui-core-components';
-
+import {
+  Box,
+  ButtonUtility,
+  Grid,
+  Owner,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { Edit01, User01 } from '@openmetadata/ui-core-components/icons';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ReactComponent as IconUser } from '../../../../assets/svg/user.svg';
 import { EntityType } from '../../../../enums/entity.enum';
 import { Query } from '../../../../generated/entity/data/query';
 import { TagLabel, TagSource } from '../../../../generated/type/tagLabel';
@@ -28,7 +33,6 @@ import { getUserPath } from '../../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../../utils/SettingsModalLinkUtils';
 import Description from '../../../common/EntityDescription/Description';
 import ExpandableCard from '../../../common/ExpandableCard/ExpandableCard';
-import { EditIconButton } from '../../../common/IconButtons/EditIconButton';
 import Loader from '../../../common/Loader/Loader';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
 import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
@@ -77,7 +81,10 @@ const TableQueryRightPanel = ({
   };
 
   return (
-    <Box className="query-right-panel tw:h-full tw:w-full" direction="col">
+    <Box
+      // Viewport minus the navbar, the 60px tab bar and an 8px gap.
+      className="tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-full tw:overflow-x-hidden tw:overflow-y-scroll tw:rounded-xl tw:text-sm tw:[scrollbar-width:none]"
+      direction="col">
       {isLoading ? (
         <Loader />
       ) : (
@@ -109,10 +116,10 @@ const TableQueryRightPanel = ({
                         onUpdate={(updatedUsers) =>
                           handleUpdateOwner(updatedUsers)
                         }>
-                        <EditIconButton
+                        <ButtonUtility
                           data-testid="edit-owner"
-                          size="small"
-                          title={t('label.edit-entity', {
+                          icon={Edit01}
+                          tooltip={t('label.edit-entity', {
                             entity: t('label.owner-lowercase-plural'),
                           })}
                         />
@@ -223,7 +230,7 @@ const TableQueryRightPanel = ({
                       gap={1}
                       itemClassName="layout-space-item"
                       key={user}>
-                      <IconUser className="tw:size-3.5 tw:shrink-0" />
+                      <User01 className="tw:shrink-0" size={14} />
                       {user}
                     </Box>
                   ))}

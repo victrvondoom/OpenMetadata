@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 
-import { Box, Button, Tooltip } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility } from '@openmetadata/ui-core-components';
+import { ZoomIn } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import {
   memo,
@@ -24,7 +25,6 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Handle, NodeProps, Position, useReactFlow } from 'reactflow';
-import { ReactComponent as ZoomInIcon } from '../../../assets/svg/ic-zoom-in.svg';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
 import { EntityLineageNodeType } from '../../../enums/entity.enum';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
@@ -32,10 +32,13 @@ import {
   LineageBand,
   LineageSceneNode,
 } from '../../../generated/api/lineage/lineageScene';
+import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import { getArchitectureLayerNodeStyle } from '../../../utils/Lineage/architectureLayer.utils';
 import { useLineageHandlers } from '../../Lineage/Lineage/LineageHandlersContext';
 import { isContainerSceneNode } from '../../Lineage/LineageMap/LineageMap.utils';
 import LineageNodeMenu from '../../Lineage/LineageNodeMenu/LineageNodeMenu';
+import { ArchitectureLayerTag } from './ArchitectureLayerTag/ArchitectureLayerTag.component';
 import './custom-node.less';
 import { BASE_NODE_FILL_CLASS } from './CustomNode.constants';
 import {
@@ -169,24 +172,25 @@ const SceneDrillButton = ({
   const drillLabel = label || t('label.zoom-in');
 
   return (
-    <Tooltip title={drillLabel}>
-      <Button
-        aria-label={drillLabel}
-        // Less paints the static light brand tint (@primary-1) in every state.
-        className="lineage-scene-drill-button nodrag nopan tw:dark:bg-brand-primary!"
-        color="tertiary"
-        iconLeading={ZoomInIcon}
-        size="sm"
-        onClick={(event: MouseEvent<HTMLButtonElement>) => {
-          event.stopPropagation();
-          onDrill(node);
-        }}
-      />
-    </Tooltip>
+    <ButtonUtility
+      // Less paints the static light brand tint (@primary-1) in every state.
+      className="lineage-scene-drill-button nodrag nopan tw:dark:bg-brand-primary!"
+      icon={ZoomIn}
+      size="lg"
+      tooltip={drillLabel}
+      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+        event.stopPropagation();
+        // The drilled scene unmounts this button; blurring first closes its
+        // focus tooltip, which otherwise stays on screen without an anchor.
+        event.currentTarget.blur();
+        onDrill(node);
+      }}
+    />
   );
 };
 
 const CustomNodeV1 = (props: NodeProps) => {
+  const { t } = useTranslation();
   const { data, type } = props;
 
   const { onNodeCollapse, loadChildNodesHandler, onNodeClick } =
@@ -270,6 +274,23 @@ const CustomNodeV1 = (props: NodeProps) => {
     };
   }, [isColumnLevelLineage, node.id, setNodeFilterState]);
 
+  const { isEnabled: isArchitectureLayerEnabled, matchLayer } =
+    useArchitectureLayers();
+  // Scene nodes are containers (service, domain, ...), not assets with a layer.
+  const architectureLayer = useMemo(
+    () =>
+      isArchitectureLayerEnabled && !sceneNode ? matchLayer(node) : undefined,
+    [isArchitectureLayerEnabled, sceneNode, matchLayer, node]
+  );
+
+  const nodeStyle = useMemo(
+    () => ({
+      width: nodeWidth,
+      ...getArchitectureLayerNodeStyle(architectureLayer),
+    }),
+    [nodeWidth, architectureLayer]
+  );
+
   const showDqTracing = useMemo(
     () =>
       isDQEnabled &&
@@ -294,6 +315,7 @@ const CustomNodeV1 = (props: NodeProps) => {
     }),
     {
       'lineage-temp-node': Boolean(node.isTempTable),
+      'architecture-layer-node': Boolean(architectureLayer),
       'lineage-scene-node': Boolean(sceneNode),
       // Container nodes (service, database, schema, domain, data product) use
       // the container card, with its centred drill cue, in every band.
@@ -467,10 +489,10 @@ const CustomNodeV1 = (props: NodeProps) => {
       className={containerClass}
       data-nodedepth={nodeDepth}
       data-testid={`lineage-node-${fullyQualifiedName}`}
-      style={{ width: nodeWidth }}>
+      style={nodeStyle}>
       {isRootNode && (
         <div className={badgeClass}>
-          <div className="lineage-node-badge" />
+          <div className="lineage-node-badge">{t('label.base')}</div>
         </div>
       )}
       <div
@@ -480,6 +502,7 @@ const CustomNodeV1 = (props: NodeProps) => {
             sceneNode?.isExpandable && onSceneDrill
           ),
         })}>
+        <ArchitectureLayerTag match={architectureLayer} />
         <SceneDrillButton
           label={sceneDrillLabel}
           node={sceneNode}

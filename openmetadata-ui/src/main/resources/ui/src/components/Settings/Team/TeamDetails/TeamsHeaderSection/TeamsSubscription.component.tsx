@@ -13,6 +13,7 @@
 
 import {
   Box,
+  ButtonUtility,
   FormField,
   HookForm,
   Input,
@@ -20,22 +21,25 @@ import {
   SimpleModal,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Edit01 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { isEmpty } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../../../constants/constants';
+import { MASKED_PASSWORD_VALUE } from '../../../../../constants/Secrets.constants';
 import {
   SUBSCRIPTION_WEBHOOK,
   SUBSCRIPTION_WEBHOOK_OPTIONS,
 } from '../../../../../constants/Teams.constants';
-import { Webhook } from '../../../../../generated/type/profile';
 import { isValidUrl } from '../../../../../utils/SSOUtils';
-import { getWebhookIcon } from '../../../../../utils/TeamUtils';
-import { EditIconButton } from '../../../../common/IconButtons/EditIconButton';
+import {
+  getWebhookIcon,
+  getWebhookIconClassName,
+} from '../../../../../utils/TeamUtils';
 
 import { SubscriptionWebhook, TeamsSubscriptionProps } from '../team.interface';
-import './teams-subscription.less';
 
 // react-aria keys cannot be empty, so the "None" option gets a sentinel id.
 const NO_WEBHOOK = 'none';
@@ -57,7 +61,7 @@ const TeamsSubscription = ({
 
     return (
       <Icon
-        className="align-middle"
+        className={classNames('align-middle', getWebhookIconClassName(item))}
         data-testid={`${item}-icon`}
         height={20}
         width={20}
@@ -66,13 +70,17 @@ const TeamsSubscription = ({
   }, []);
 
   const isWebhookEmpty = form.watch('webhook') === NO_WEBHOOK;
+  // A masked endpoint stands for the one stored for this webhook, and only for it.
+  const storedWebhook = Object.keys(subscription ?? {})[0];
+  const keepsStoredEndpoint = (value: string) =>
+    value === MASKED_PASSWORD_VALUE &&
+    form.getValues('webhook') === storedWebhook;
 
+  // The endpoint is a secret the server masks, so the subscription shows only its webhook.
   const cellItem = useCallback(
-    (key: string, value: Webhook) => (
+    (key: string) => (
       <Typography>
-        <a href={value.endpoint} rel="noopener noreferrer" target="_blank">
-          {getWebhookIconByKey(key as SUBSCRIPTION_WEBHOOK)}
-        </a>
+        {getWebhookIconByKey(key as SUBSCRIPTION_WEBHOOK)}
       </Typography>
     ),
     [getWebhookIconByKey]
@@ -103,7 +111,7 @@ const TeamsSubscription = ({
       );
     }
 
-    return cellItem(webhook[0], webhook[1]);
+    return cellItem(webhook[0]);
   }, [subscription, hasEditPermission, cellItem, t]);
 
   const handleSave = async (values: SubscriptionWebhook) => {
@@ -151,18 +159,17 @@ const TeamsSubscription = ({
       gap={2}
       itemClassName="layout-space-item">
       <div className="d-flex gap-1 items-center teams-subscription-label-container">
-        <Typography className="right-panel-label text-sm font-medium subscription-label">
+        <Typography className="text-primary" weight="medium">
           {`${t('label.subscription')}`}
         </Typography>
         {!editSubscription && !isEmpty(subscription) && hasEditPermission && (
-          <EditIconButton
-            newLook
+          <ButtonUtility
             data-testid="edit-team-subscription"
-            size="small"
-            title={t('label.edit-entity', {
+            icon={Edit01}
+            tooltip={t('label.edit-entity', {
               entity: t('label.subscription'),
             })}
-            onClick={(e) => {
+            onClick={(e: MouseEvent) => {
               // Used to stop click propagation event to parent TeamDetailV1 collapsible panel
               e.stopPropagation();
               setEditSubscription(true);
@@ -170,14 +177,13 @@ const TeamsSubscription = ({
           />
         )}
         {isEmpty(subscription) && hasEditPermission && (
-          <EditIconButton
-            newLook
+          <ButtonUtility
             data-testid="edit-team-subscription"
-            size="small"
-            title={t('label.edit-entity', {
+            icon={Edit01}
+            tooltip={t('label.edit-entity', {
               entity: t('label.subscription'),
             })}
-            onClick={(e) => {
+            onClick={(e: MouseEvent) => {
               // Used to stop click propagation event to parent TeamDetailV1 collapsible panel
               e.stopPropagation();
               setEditSubscription(true);
@@ -217,9 +223,18 @@ const TeamsSubscription = ({
                       field: t('label.condition'),
                     })}
                     selectedKey={field.value}
-                    onSelectionChange={(key) =>
-                      key !== null && field.onChange(String(key))
-                    }>
+                    onSelectionChange={(key) => {
+                      if (key === null) {
+                        return;
+                      }
+                      field.onChange(String(key));
+                      if (
+                        String(key) !== storedWebhook &&
+                        form.getValues('endpoint') === MASKED_PASSWORD_VALUE
+                      ) {
+                        form.setValue('endpoint', '');
+                      }
+                    }}>
                     {(item) => <Select.Item id={item.id} label={item.label} />}
                   </Select>
                 )}
@@ -236,6 +251,7 @@ const TeamsSubscription = ({
                   validate: (value) =>
                     isWebhookEmpty ||
                     isValidUrl(value) ||
+                    keepsStoredEndpoint(value) ||
                     t('message.endpoint-should-be-valid'),
                 }}>
                 {({ field, fieldState }) => (

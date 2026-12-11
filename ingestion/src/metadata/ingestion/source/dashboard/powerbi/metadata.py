@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import EmailStr
 from pydantic_core import PydanticCustomError
@@ -60,6 +60,7 @@ from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.models import Dialect
@@ -100,6 +101,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     DataflowExportResponse,
     Datamart,
     Dataset,
+    FabricDataflow,
     Group,
     PowerBIDashboard,
     PowerBiMeasureModel,
@@ -122,6 +124,8 @@ from metadata.utils.helpers import clean_uri
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
+
+ListedItemT = TypeVar("ListedItemT")
 
 
 @dataclass(frozen=True)
@@ -169,6 +173,18 @@ class PowerbiSource(DashboardServiceSource):
                 "Enable includeDataModels to ingest metrics."
             )
 
+    def _mark_workspace_listing_failed(self) -> None:
+        """A workspace that could not be read hides both its dashboards and its data models."""
+        self.dashboard_listing.mark_failed()
+        self.datamodel_listing.mark_failed()
+
+    @staticmethod
+    def _listed_items(items: list[ListedItemT] | None, listing: SourceListing) -> list[ListedItemT]:
+        """The API client returns `None` for a failed fetch and a list, possibly empty, otherwise."""
+        if items is None:
+            listing.mark_failed()
+        return items or []
+
     def get_org_workspace_data(self) -> Iterable[Group | None]:
         """
         fetch all the workspace data for non-admin users
@@ -182,31 +198,50 @@ class PowerbiSource(DashboardServiceSource):
             )
         workspace_total = 0
         for filter_pattern in paginated_filter_patterns:
-            workspaces = self.client.api_client.fetch_all_workspaces(filter_pattern)
+            workspaces = self.client.api_client.fetch_all_workspaces(
+                filter_pattern, on_incomplete=self._mark_workspace_listing_failed
+            )
+            if workspaces is None:
+                self._mark_workspace_listing_failed()
             if workspaces:
                 workspace_total += len(workspaces)
                 self.progress_tracking.manual.set_total("Workspaces", workspace_total)
                 for workspace in workspaces:
                     # add the dashboards to the workspace
                     workspace.dashboards.extend(
-                        self.client.api_client.fetch_all_org_dashboards(group_id=workspace.id) or []
+                        self._listed_items(
+                            self.client.api_client.fetch_all_org_dashboards(group_id=workspace.id),
+                            self.dashboard_listing,
+                        )
                     )
+                    # Tiles and tables are read only for the dashboards and data models the
+                    # filters keep; the workspace still lists every one, for the listing counters.
                     for dashboard in workspace.dashboards:
-                        # add the tiles to the dashboards
+                        if not self._kept_dashboard(dashboard):
+                            continue
                         dashboard.tiles.extend(
                             self.client.api_client.fetch_all_org_tiles(group_id=workspace.id, dashboard_id=dashboard.id)
                             or []
                         )
 
                     # add the reports to the workspaces
-                    workspace.reports.extend(self.client.api_client.fetch_all_org_reports(group_id=workspace.id) or [])
+                    workspace.reports.extend(
+                        self._listed_items(
+                            self.client.api_client.fetch_all_org_reports(group_id=workspace.id),
+                            self.dashboard_listing,
+                        )
+                    )
 
                     # add the datasets to the workspaces
                     workspace.datasets.extend(
-                        self.client.api_client.fetch_all_org_datasets(group_id=workspace.id) or []
+                        self._listed_items(
+                            self.client.api_client.fetch_all_org_datasets(group_id=workspace.id),
+                            self.datamodel_listing,
+                        )
                     )
                     for dataset in workspace.datasets:
-                        # add the tables to the datasets
+                        if not self._kept_datamodel(dataset):
+                            continue
                         dataset.tables.extend(
                             self.client.api_client.fetch_dataset_tables(group_id=workspace.id, dataset_id=dataset.id)
                             or []
@@ -214,6 +249,15 @@ class PowerbiSource(DashboardServiceSource):
                     yield workspace
             else:
                 logger.error("Unable to fetch any PowerBI workspaces")
+
+    def _kept_dashboard(self, dashboard: PowerBIDashboard) -> bool:
+        """Whether `get_dashboard` will process the dashboard. Decides only; it does not report."""
+        name = self.get_dashboard_name(dashboard)
+        return bool(name) and not filter_by_dashboard(self.source_config.dashboardFilterPattern, name)
+
+    def _kept_datamodel(self, dataset: Dataset) -> bool:
+        """Whether `_filtered_datamodels` will keep the dataset. Decides only; it does not report."""
+        return bool(dataset.name) and not filter_by_datamodel(self.source_config.dataModelFilterPattern, dataset.name)
 
     def _paginate_project_filter_pattern(self, filter_pattern):
         """
@@ -255,7 +299,11 @@ class PowerbiSource(DashboardServiceSource):
             )
         active_workspace_total = 0
         for filter_pattern in paginated_filter_patterns:
-            workspaces = self.client.api_client.fetch_all_workspaces(filter_pattern)
+            workspaces = self.client.api_client.fetch_all_workspaces(
+                filter_pattern, on_incomplete=self._mark_workspace_listing_failed
+            )
+            if workspaces is None:
+                self._mark_workspace_listing_failed()
             if workspaces:
                 workspace_id_list = [workspace.id for workspace in workspaces]
                 workspace_name_by_id = {workspace.id: workspace.name for workspace in workspaces}
@@ -273,6 +321,7 @@ class PowerbiSource(DashboardServiceSource):
                         logger.error(
                             f"Error initiating workspace scan for ids:{str(workspace_ids_chunk)}\n moving to next set of workspaces"  # noqa: RUF010
                         )
+                        self._mark_workspace_listing_failed()
                         count += 1
                         continue
 
@@ -282,6 +331,7 @@ class PowerbiSource(DashboardServiceSource):
                         logger.error(
                             f"Max poll hit to scan status for scan_id: {workspace_scan.id}, moving to next set of workspaces"
                         )
+                        self._mark_workspace_listing_failed()
                         count += 1
                         continue
 
@@ -289,6 +339,7 @@ class PowerbiSource(DashboardServiceSource):
                     response = self.client.api_client.fetch_workspace_scan_result(scan_id=workspace_scan.id)
                     if not response:
                         logger.error(f"Error getting workspace scan result for scan_id: {workspace_scan.id}")
+                        self._mark_workspace_listing_failed()
                         count += 1
                         continue
                     active_workspaces = []
@@ -301,6 +352,8 @@ class PowerbiSource(DashboardServiceSource):
                         else:
                             skipped_by_state[workspace.state or "<missing>"] += 1
                     missing_from_scan = set(workspace_ids_chunk) - scan_workspace_ids
+                    if missing_from_scan:
+                        self._mark_workspace_listing_failed()
                     logger.info(
                         "PowerBI workspace scan summary: requested=%s, returned=%s, active=%s, skippedByState=%s, missingFromScan=%s",
                         len(workspace_ids_chunk),
@@ -363,6 +416,7 @@ class PowerbiSource(DashboardServiceSource):
         Method to iterate through dashboard lists filter dashboards & yield dashboard details
         """
         self._declare_progress_groups("Workspaces", None)
+        workspaces_read = 0
         for workspace in self._prepare_workspace_data():
             workspace_name = str(getattr(workspace, "name", None) or getattr(workspace, "id", "<unknown>"))
             opened = False
@@ -378,10 +432,12 @@ class PowerbiSource(DashboardServiceSource):
                             workspace.name,  # pyright: ignore[reportOptionalMemberAccess]
                         )
                         continue
+                    self.dashboard_listing.count_listed()
                     if filter_by_dashboard(
                         self.source_config.dashboardFilterPattern,
                         dashboard_name,
                     ):
+                        self.dashboard_listing.count_filtered()
                         self.status.filter(
                             dashboard_name,
                             "Dashboard Filtered Out",
@@ -397,8 +453,10 @@ class PowerbiSource(DashboardServiceSource):
                     },
                 )
                 opened = True
+                workspaces_read += 1
                 yield workspace
             except Exception as exc:  # pylint: disable=broad-except
+                self._mark_workspace_listing_failed()
                 ws_name = getattr(workspace, "name", None) or getattr(workspace, "id", "<unknown>")
                 logger.warning("Failed to process PowerBI workspace '%s': %s", ws_name, exc)
                 self.status.failed(
@@ -412,6 +470,11 @@ class PowerbiSource(DashboardServiceSource):
                 if opened:
                     self._close_group_progress(workspace_name)
                 self.state.exit()
+        # Zero workspaces is never a confirmation: the non-admin API lists only the workspaces
+        # the principal can access, so lost access looks the same as an empty tenant.
+        if workspaces_read:
+            self.dashboard_listing.mark_complete()
+            self.datamodel_listing.mark_complete()
 
     def get_dashboards_list(
         self,
@@ -708,6 +771,9 @@ class PowerbiSource(DashboardServiceSource):
                     table.name,
                 )
                 continue
+            if measure.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI measure [%s]", measure.name)
+                continue
             try:
                 measure_type = DataType.MEASURE_VISIBLE
                 if measure.isHidden:
@@ -740,6 +806,9 @@ class PowerbiSource(DashboardServiceSource):
                     table.name,
                 )
                 continue
+            if column.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI column [%s]", column.name)
+                continue
             try:
                 parsed_column = {
                     "dataTypeDisplay": (column.dataType if column.dataType else DataType.UNKNOWN.value),
@@ -765,6 +834,9 @@ class PowerbiSource(DashboardServiceSource):
                     "Skipping PowerBI table with empty name on dataset [id=%s]",
                     dataset.id,
                 )
+                continue
+            if table.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI table [%s]", table.name)
                 continue
             try:
                 table_display_name = None
@@ -847,7 +919,9 @@ class PowerbiSource(DashboardServiceSource):
         Get All the Powerbi Datasets, Dataflows, and Datamarts
         """
         workspace = self.context.get().workspace  # pyright: ignore[reportAttributeAccessIssue]
-        return workspace.datasets + workspace.dataflows + (workspace.datamarts or [])
+        return (
+            workspace.datasets + workspace.dataflows + (workspace.fabric_dataflows or []) + (workspace.datamarts or [])
+        )
 
     def _filtered_datamodels(self) -> list:
         """Filtered datamodels for the current workspace, memoised on first call."""
@@ -862,7 +936,9 @@ class PowerbiSource(DashboardServiceSource):
                     dataset.id,
                 )
                 continue
+            self.datamodel_listing.count_listed()
             if filter_by_datamodel(self.source_config.dataModelFilterPattern, dataset.name):
+                self.datamodel_listing.count_filtered()
                 self.status.filter(dataset.name, "Data model filtered out.")
                 continue
             filtered.append(dataset)
@@ -878,6 +954,7 @@ class PowerbiSource(DashboardServiceSource):
         try:
             datasets = self._filtered_datamodels()
         except Exception as exc:
+            self.datamodel_listing.mark_failed()
             yield Either(
                 left=StackTraceError(
                     name="datamodels",
@@ -902,10 +979,14 @@ class PowerbiSource(DashboardServiceSource):
                         workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
                         dataflow_id=dataset.id,
                     )
-                    # dataflow export api for detailed metadata
-                    # api: https://api.powerbi.com/v1.0/myorg/admin/dataflows/DATAFLOW_ID/export
-                    # doc: https://learn.microsoft.com/en-us/rest/api/power-bi/admin/dataflows-export-dataflow-as-admin
-                    dataflow_export = self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    dataflow_export = (
+                        self.client.api_client.fetch_dataflow_definition(
+                            workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
+                            dataflow_id=dataset.id,
+                        )
+                        if isinstance(dataset, FabricDataflow)
+                        else self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    )
                     if dataflow_export:
                         self.state.cache_dataflow_export(dataset.id, dataflow_export)
                         datamodel_columns = self._get_dataflow_column_info(dataflow_export)
@@ -1090,14 +1171,19 @@ class PowerbiSource(DashboardServiceSource):
             )
 
     @staticmethod
-    def _get_data_model_column_fqn(data_model_entity: DashboardDataModel, column: str) -> str | None:
+    def _get_data_model_column_fqn(
+        data_model_entity: DashboardDataModel, column: str, table_name: str | None = None
+    ) -> str | None:
         """
-        Get fqn of column if exist in data model entity or its child columns
+        Get fqn of column if exist in data model entity or its child columns, only under the data
+        model table named `table_name` when one is given: tables of a dataset share column names
         """
         try:
             if not data_model_entity:
                 return None
             for tbl_column in data_model_entity.columns:
+                if table_name is not None and tbl_column.name.root.lower() != truncate_column_name(table_name).lower():
+                    continue
                 for child_column in tbl_column.children or []:
                     if column.lower() == child_column.name.root.lower():
                         return child_column.fullyQualifiedName.root
@@ -1145,24 +1231,21 @@ class PowerbiSource(DashboardServiceSource):
             elif match.group(1):  # noqa: RET505
                 return match.group(1)
             elif match.group(2):
-                dataset = self.state.find_dataset(datamodel_entity.name.root)
-                if dataset and dataset.expressions:
-                    # find keyword from dataset expressions
-                    for dexpression in dataset.expressions:
-                        if not dexpression.expression:
-                            logger.debug(
-                                f"No expression value found inside dataset"
-                                f"({dataset.name}) expressions' name={dexpression.name}"
-                            )
-                            continue
-                        if dexpression.name == match.group(2):
-                            pattern = r'^"([^"]+)"\s+meta'
-                            kw_match = re.search(pattern, dexpression.expression)
-                            if kw_match:
-                                return kw_match.group(1)
+                return self._get_dataset_parameter(match.group(2), datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake regex expression: {exc}")
             logger.debug(traceback.format_exc())
+        return None
+
+    def _get_dataset_parameter(self, name: str, datamodel_entity: DashboardDataModel) -> str | None:
+        """Value of a Power Query text parameter (`"VALUE" meta [IsParameterQuery=true, ...]`) of the dataset"""
+        dataset = self.state.find_dataset(datamodel_entity.name.root)
+        for dexpression in (dataset.expressions or []) if dataset else []:
+            if dexpression.name == name and isinstance(dexpression.expression, str):
+                kw_match = re.search(r'^"([^"]+)"\s+meta', dexpression.expression)
+                if kw_match:
+                    return kw_match.group(1)
+        logger.debug("No text value found for parameter [%s] in dataset [%s]", name, datamodel_entity.name.root)
         return None
 
     def _parse_redshift_source(self, source_expression: str) -> list[dict] | None:
@@ -1375,18 +1458,44 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
-    def _parse_snowflake_query_source(self, source_expression: str) -> list[dict] | None:
+    @staticmethod
+    def _get_native_query_database(
+        source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> str | None:
+        """Database the NativeQuery step selects (`{[Name=...]}[Data], "<sql>"`), where SQL naming no database runs"""
+        db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+        if not db_match:
+            return None
+        return db_match.group(1) or resolve_parameter(db_match.group(2))
+
+    @staticmethod
+    def _get_query_table_database(sql_database: str | None, connection_database: str | None) -> str | None:
+        """An unresolved parameter (PLACEHOLDER_DB) stays unknown; SQL naming no database runs in the step's one"""
+        if sql_database and sql_database.upper() == "PLACEHOLDER_DB":
+            return None
+        return sql_database or connection_database
+
+    def _parse_snowflake_query_source(
+        self, source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> list[dict] | None:
         """
         Parse snowflake query source
         source expressions like `Value.NativeQuery(Snowflake.Databases())`
         """
         try:
             logger.debug(f"parsing source expression through query parser: {source_expression[:100]}")
+            # Strip M comments outside M text literals, so a commented-out step is not taken for the live one
+            source_expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                source_expression,
+                flags=re.DOTALL,
+            )
 
             # Look for SQL query after [Data],
             # The pattern needs to handle the concatenated strings with & operators
             m = re.search(
-                r'\[Data\],\s*"(.+?)"(?:,\s*null|\s*\))',
+                r'\[Data\],\s*"(.+?)"\s*(?:,\s*null|\))',
                 source_expression,
                 re.IGNORECASE | re.DOTALL,
             )
@@ -1398,9 +1507,15 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
-            # Handle PowerBI parameter concatenation (e.g., "& Database &")
-            # For now, replace parameter references with wildcards for parsing
-            sql_query_cleaned = re.sub(r'"?\s*&\s*\w+\s*&\s*"?\.?', "%.", sql_query)
+            connection_database = self._get_native_query_database(source_expression, resolve_parameter)
+
+            # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
+            # an unresolved one becomes a placeholder that stays unresolved.
+            def _substitute_parameter(param: re.Match) -> str:
+                value = resolve_parameter(param.group(1))
+                return f"{value}{param.group(2)}" if value else "%."
+
+            sql_query_cleaned = re.sub(r'"?\s*&\s*(\w+)\s*&\s*"?(\.?)', _substitute_parameter, sql_query)
 
             logger.debug(f"Extracted SQL query: {sql_query}")
             logger.debug(f"Cleaned SQL query: {sql_query_cleaned}")
@@ -1466,8 +1581,7 @@ class PowerbiSource(DashboardServiceSource):
                             parts = schema_str.split(".")
                             if len(parts) == 2:
                                 # Format: database.schema
-                                # Check for placeholder (case insensitive)
-                                database = parts[0] if parts[0].upper() != "PLACEHOLDER_DB" else None
+                                database = parts[0]
                                 schema = parts[1]
                             else:
                                 # Just use as is
@@ -1482,9 +1596,7 @@ class PowerbiSource(DashboardServiceSource):
                                     else str(source_table.schema.parent)
                                 )
 
-                    # Filter out placeholder values (case insensitive)
-                    if database and database.upper() == "PLACEHOLDER_DB":
-                        database = None
+                    database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
 
@@ -1561,9 +1673,11 @@ class PowerbiSource(DashboardServiceSource):
             if "Snowflake.Databases" not in source_expression:
                 # Not a snowflake valid expression
                 return None
-            if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
+            if SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", source_expression):
                 # snowflake query source identified
-                return self._parse_snowflake_query_source(source_expression)
+                return self._parse_snowflake_query_source(
+                    source_expression, lambda name: self._get_dataset_parameter(name, datamodel_entity)
+                )
             return self._parse_catalog_table_definition(source_expression, datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake table source: {exc}")
@@ -1607,6 +1721,14 @@ class PowerbiSource(DashboardServiceSource):
             if isinstance(table_info_list, list):
                 return table_info_list
 
+            # DirectLake entity partitions expose the source table as a bare name, without its
+            # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+            schema_name = table.source[0].schemaName
+            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
+            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+                return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
+
             return None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error to parse table source: {exc}")
@@ -1622,6 +1744,10 @@ class PowerbiSource(DashboardServiceSource):
         """
         Method to create lineage between table and datamodels
         """
+        # The data model has no hidden tables or columns when includeHiddenFields is off. A hidden
+        # table still feeds the model's measures, so it keeps its table-level edge and only loses
+        # column lineage.
+        skip_hidden = not self.service_connection.includeHiddenFields
         (
             prefix_service_name,
             prefix_database_name,
@@ -1677,15 +1803,36 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",
                             table_entity.name.root,  # pyright: ignore[reportAttributeAccessIssue]
                             datamodel_entity.name.root,
                         )
-                        columns_list = [column.name for column in (table.columns or []) if column.name]
-                        column_lineage = self._get_column_lineage(table_entity, datamodel_entity, columns_list)
+                        columns_list = (
+                            []
+                            if table.isHidden and skip_hidden
+                            else [
+                                column.name
+                                for column in (table.columns or [])
+                                if column.name and not (column.isHidden and skip_hidden)
+                            ]
+                        )
+                        column_lineage = self._get_table_column_lineage(
+                            table_entity,  # pyright: ignore[reportArgumentType]  # one Table: fetch_multiple_entities is off
+                            datamodel_entity,
+                            table.name,
+                            columns_list,
+                        )
                         yield self._get_add_lineage_request(
                             to_entity=datamodel_entity,
                             from_entity=table_entity,
@@ -1702,6 +1849,34 @@ class PowerbiSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _get_table_column_lineage(
+        self,
+        table_entity: Table,
+        datamodel_entity: DashboardDataModel,
+        table_name: str | None,
+        columns_list: list[str],
+    ) -> list[ColumnLineage]:
+        """
+        Column lineage from a warehouse table into the data model table it loads: a column links
+        only to the same-named column of that table, never to one of a sibling table
+        """
+        if not table_name:
+            return []
+        column_lineage = []
+        for column in columns_list:
+            from_column = get_column_fqn(table_entity=table_entity, column=column)
+            to_column = self._get_data_model_column_fqn(
+                data_model_entity=datamodel_entity, column=column, table_name=table_name
+            )
+            if from_column and to_column:
+                column_lineage.append(
+                    ColumnLineage(
+                        fromColumns=[FullyQualifiedEntityName(from_column)],
+                        toColumn=FullyQualifiedEntityName(to_column),
+                    )
+                )
+        return column_lineage
 
     def create_table_datamodel_lineage_from_files(
         self,
@@ -1827,7 +2002,11 @@ class PowerbiSource(DashboardServiceSource):
         """Create lineage between dataset and upstreamDataflow."""
         yield from self._emit_om_target_lineage(
             to_entity=datamodel_entity,
-            target_ids=(u.targetDataflowId for u in datamodel.upstreamDataflows or []),
+            # A Dataflow Gen2 with CI/CD is linked only as an item relation, not in upstreamDataflows
+            target_ids=dict.fromkeys(
+                [u.targetDataflowId for u in datamodel.upstreamDataflows or []]
+                + [r.dependentOnArtifactId for r in datamodel.relations or [] if r.relationType == "Association"]
+            ),
             target=DATAMODEL_TARGET,
             error_name="Dataset and UpstreamDataflow Lineage",
         )
@@ -1918,12 +2097,16 @@ class PowerbiSource(DashboardServiceSource):
         if not mashup or not mashup.document:
             return results
 
-        document = mashup.document
+        # Drop M comments so a commented-out source step is never parsed as the live one
+        document = re.sub(
+            M_TEXT_LITERAL_OR_COMMENT_PATTERN, lambda match: match.group(1) or "", mashup.document, flags=re.DOTALL
+        )
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions
         # Pattern: shared <name> = let ... in ... ;
         shared_blocks = re.split(r"(?:^|\r?\n)shared\s+", document)
+        parameters = self._get_dataflow_parameters(shared_blocks)
 
         for block in shared_blocks:
             if not block.strip():
@@ -1941,6 +2124,8 @@ class PowerbiSource(DashboardServiceSource):
                 continue
 
             table_info_list = self._parse_sql_source(block)
+            if not table_info_list and SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", block):
+                table_info_list = self._parse_snowflake_query_source(block, parameters.get)
             if table_info_list:
                 sql_query = None
                 for table_info in table_info_list:
@@ -1954,6 +2139,16 @@ class PowerbiSource(DashboardServiceSource):
                     }
                 )
         return results
+
+    @staticmethod
+    def _get_dataflow_parameters(shared_blocks: list[str]) -> dict[str, str]:
+        """Text parameters of a dataflow (`<name> = "VALUE" meta [IsParameterQuery=true, ...]`) by name"""
+        parameters = {}
+        for block in shared_blocks:
+            param_match = re.match(r'(?:#"([^"]+)"|(\S+))\s*=\s*"([^"]*)"\s+meta\b', block)
+            if param_match:
+                parameters[param_match.group(1) or param_match.group(2)] = param_match.group(3)
+        return parameters
 
     def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
         """
@@ -2046,7 +2241,8 @@ class PowerbiSource(DashboardServiceSource):
             cleaned_sql = sql_query.replace("#(lf)", "\n")
             cleaned_sql = cleaned_sql.replace("#(tab)", "\t")
             cleaned_sql = cleaned_sql.replace('""', '"')
-            cleaned_sql = re.sub(r"\s+", " ", cleaned_sql).strip()
+            # Line breaks are kept so that a -- comment ends at its line
+            cleaned_sql = cleaned_sql.strip()
 
             if not cleaned_sql:
                 return None
@@ -2373,9 +2569,16 @@ class PowerbiSource(DashboardServiceSource):
     def yield_datamodel_metrics(self) -> Iterable[Either]:
         """One Metric per visible measure of the workspace's datasets, plus its lineage."""
         service = self.context.get().dashboard_service  # pyright: ignore[reportAttributeAccessIssue]
-        for dataset in self._filtered_datamodels():
-            if not isinstance(dataset, Dataset):
+        for datamodel in self._filtered_datamodels():
+            if not isinstance(datamodel, Dataset):
                 continue
+            dataset = datamodel
+            if not self.service_connection.includeHiddenFields:
+                # Measures of a hidden table can be visible themselves; keep Metrics to the
+                # tables the data model has.
+                dataset = datamodel.model_copy(
+                    update={"tables": [table for table in datamodel.tables or [] if not table.isHidden]}
+                )
             measures = metric_measures_parents_first(dataset)
             if not measures:
                 continue
@@ -2523,7 +2726,7 @@ class PowerbiSource(DashboardServiceSource):
                 if isinstance(dashboard_details, Dataset):
                     access_right = owner.datasetUserAccessRight
                 elif isinstance(dashboard_details, Dataflow):
-                    access_right = owner.dataflowUserAccessRight
+                    access_right = owner.dataflowUserAccessRight or owner.artifactUserAccessRight
                 elif isinstance(dashboard_details, Datamart):
                     access_right = owner.datamartUserAccessRight
                 elif isinstance(dashboard_details, PowerBIReport):

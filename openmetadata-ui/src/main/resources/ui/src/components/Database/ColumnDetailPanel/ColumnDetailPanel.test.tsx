@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { lowerCase } from 'lodash';
 import { EntityType } from '../../../enums/entity.enum';
@@ -18,8 +18,10 @@ import { Column, State, Table } from '../../../generated/entity/data/table';
 import { LabelType } from '../../../generated/tests/testCase';
 import { DataType } from '../../../generated/tests/testDefinition';
 import { TagSource } from '../../../generated/type/tagLabel';
+import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { getColumnByFQN } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ColumnDetailPanel } from './ColumnDetailPanel.component';
 
@@ -75,10 +77,6 @@ jest.mock('../../../assets/svg/down-arrow-icon.svg', () => ({
 
 jest.mock('../../../assets/svg/up-arrow-icon.svg', () => ({
   ReactComponent: () => <div data-testid="arrow-up-icon">ArrowUp</div>,
-}));
-
-jest.mock('../../../assets/svg/entity/column.svg', () => ({
-  ReactComponent: () => <div data-testid="column-icon">ColumnIcon</div>,
 }));
 
 jest.mock('../../common/DescriptionSection/DescriptionSection', () => ({
@@ -460,7 +458,7 @@ describe('ColumnDetailPanel', () => {
 
   describe('Component Rendering', () => {
     it('should render drawer when isOpen is true', async () => {
-      const { getByTestId, getByRole } = render(
+      const { getByTestId, getByRole } = renderWithQueryClient(
         <ColumnDetailPanel {...mockProps} />
       );
 
@@ -472,7 +470,7 @@ describe('ColumnDetailPanel', () => {
     });
 
     it('should not render drawer when isOpen is false', () => {
-      const { queryByRole } = render(
+      const { queryByRole } = renderWithQueryClient(
         <ColumnDetailPanel {...mockProps} isOpen={false} />
       );
 
@@ -480,7 +478,9 @@ describe('ColumnDetailPanel', () => {
     });
 
     it('should render all sections in overview tab', async () => {
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(getByTestId('description-section')).toBeInTheDocument();
@@ -501,7 +501,7 @@ describe('ColumnDetailPanel', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <ColumnDetailPanel
             {...mockProps}
             isOpen
@@ -525,7 +525,7 @@ describe('ColumnDetailPanel', () => {
       mockGetColumnByFQN.mockResolvedValueOnce({ ...mockColumn, tags: [] });
 
       await act(async () => {
-        render(<ColumnDetailPanel {...mockProps} />);
+        renderWithQueryClient(<ColumnDetailPanel {...mockProps} />);
       });
 
       await waitFor(() => {
@@ -543,7 +543,7 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <ColumnDetailPanel
             {...mockProps}
             entityType={EntityType.DASHBOARD_DATA_MODEL}
@@ -556,11 +556,71 @@ describe('ColumnDetailPanel', () => {
       });
     });
 
+    it('should fetch the tableColumn type for TABLE entityType', async () => {
+      await act(async () => {
+        renderWithQueryClient(
+          <ColumnDetailPanel {...mockProps} entityType={EntityType.TABLE} />
+        );
+      });
+
+      await waitFor(() => {
+        expect(getTypeByFQN).toHaveBeenCalledWith('tableColumn');
+      });
+    });
+
+    it('should fetch a TOPIC schema field with its tags and extension', async () => {
+      const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
+
+      await act(async () => {
+        renderWithQueryClient(
+          <ColumnDetailPanel {...mockProps} entityType={EntityType.TOPIC} />
+        );
+      });
+
+      await waitFor(() => {
+        expect(mockGetColumnByFQN).toHaveBeenCalledWith(
+          mockColumn.fullyQualifiedName,
+          { entityType: EntityType.TOPIC, fields: 'tags,extension' }
+        );
+      });
+    });
+
+    it('should fetch the topicField type for TOPIC entityType', async () => {
+      await act(async () => {
+        renderWithQueryClient(
+          <ColumnDetailPanel {...mockProps} entityType={EntityType.TOPIC} />
+        );
+      });
+
+      await waitFor(() => {
+        expect(getTypeByFQN).toHaveBeenCalledWith('topicField');
+      });
+
+      expect(getTypeByFQN).not.toHaveBeenCalledWith('tableColumn');
+    });
+
+    it('should not fetch the tableColumn type for DASHBOARD_DATA_MODEL entityType', async () => {
+      await act(async () => {
+        renderWithQueryClient(
+          <ColumnDetailPanel
+            {...mockProps}
+            entityType={EntityType.DASHBOARD_DATA_MODEL}
+          />
+        );
+      });
+
+      await waitFor(() => {
+        expect(getTypeByFQN).not.toHaveBeenCalled();
+      });
+    });
+
     it('should not call getColumnByFQN when isOpen is false', async () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
 
       await act(async () => {
-        render(<ColumnDetailPanel {...mockProps} isOpen={false} />);
+        renderWithQueryClient(
+          <ColumnDetailPanel {...mockProps} isOpen={false} />
+        );
       });
 
       expect(mockGetColumnByFQN).not.toHaveBeenCalled();
@@ -570,7 +630,9 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
 
       await act(async () => {
-        render(<ColumnDetailPanel {...mockProps} tableFqn={undefined} />);
+        renderWithQueryClient(
+          <ColumnDetailPanel {...mockProps} tableFqn={undefined} />
+        );
       });
 
       expect(mockGetColumnByFQN).not.toHaveBeenCalled();
@@ -580,7 +642,7 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <ColumnDetailPanel
             {...mockProps}
             column={{ ...mockColumn, fullyQualifiedName: undefined }}
@@ -598,7 +660,9 @@ describe('ColumnDetailPanel', () => {
         tags: [{ tagFQN: 'PII.Sensitive', source: TagSource.Classification }],
       });
 
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(mockGetColumnByFQN).toHaveBeenCalled();
@@ -613,7 +677,9 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
       mockGetColumnByFQN.mockResolvedValue({ ...mockColumn, tags: [] });
 
-      const { rerender } = render(<ColumnDetailPanel {...mockProps} />);
+      const { rerender } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(mockGetColumnByFQN).toHaveBeenCalledTimes(1);
@@ -632,7 +698,9 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
       mockGetColumnByFQN.mockResolvedValue({ ...mockColumn, tags: [] });
 
-      const { rerender } = render(<ColumnDetailPanel {...mockProps} />);
+      const { rerender } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(mockGetColumnByFQN).toHaveBeenCalledTimes(1);
@@ -662,7 +730,9 @@ describe('ColumnDetailPanel', () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
       mockGetColumnByFQN.mockResolvedValue({ ...mockColumn, tags: [] });
 
-      const { rerender } = render(<ColumnDetailPanel {...mockProps} />);
+      const { rerender } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(mockGetColumnByFQN).toHaveBeenCalledTimes(1);
@@ -691,7 +761,7 @@ describe('ColumnDetailPanel', () => {
           })
       );
 
-      const { getByTestId, queryByTestId } = render(
+      const { getByTestId, queryByTestId } = renderWithQueryClient(
         <ColumnDetailPanel {...mockProps} />
       );
 
@@ -718,7 +788,7 @@ describe('ColumnDetailPanel', () => {
       const fetchError = new Error('Network error') as AxiosError;
       mockGetColumnByFQN.mockRejectedValueOnce(fetchError);
 
-      const { getByTestId, queryByTestId } = render(
+      const { getByTestId, queryByTestId } = renderWithQueryClient(
         <ColumnDetailPanel {...mockProps} />
       );
 
@@ -750,7 +820,7 @@ describe('ColumnDetailPanel', () => {
       };
       mockGetColumnByFQN.mockResolvedValueOnce({ ...nextColumn, tags: [] });
 
-      const { getByTestId, rerender } = render(
+      const { getByTestId, rerender } = renderWithQueryClient(
         <ColumnDetailPanel {...mockProps} />
       );
 
@@ -793,7 +863,7 @@ describe('ColumnDetailPanel', () => {
             new Promise((resolve) => setTimeout(() => resolve(mockColumn), 100))
         );
 
-      const { getByTestId, queryByTestId } = render(
+      const { getByTestId, queryByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -836,7 +906,7 @@ describe('ColumnDetailPanel', () => {
     it('should not show loader for tags section when updating tags', async () => {
       const onColumnFieldUpdate = jest.fn().mockResolvedValue(mockColumn);
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -860,7 +930,7 @@ describe('ColumnDetailPanel', () => {
     it('should not show loader for glossary terms section when updating glossary terms', async () => {
       const onColumnFieldUpdate = jest.fn().mockResolvedValue(mockColumn);
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -891,7 +961,7 @@ describe('ColumnDetailPanel', () => {
           })
       );
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -928,7 +998,7 @@ describe('ColumnDetailPanel', () => {
             new Promise((resolve) => setTimeout(() => resolve(mockColumn), 100))
         );
 
-      const { getByTestId, queryByTestId } = render(
+      const { getByTestId, queryByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -976,7 +1046,9 @@ describe('ColumnDetailPanel', () => {
     });
 
     it('should not show loader when description section is not being updated', async () => {
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(
         () => {
@@ -1002,7 +1074,7 @@ describe('ColumnDetailPanel', () => {
           })
       );
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1039,7 +1111,7 @@ describe('ColumnDetailPanel', () => {
         .fn()
         .mockRejectedValue(new Error('Tags update failed'));
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1072,7 +1144,7 @@ describe('ColumnDetailPanel', () => {
         .fn()
         .mockRejectedValue(new Error('Glossary terms update failed'));
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1105,7 +1177,7 @@ describe('ColumnDetailPanel', () => {
     it('should show success toast on successful description update', async () => {
       const onColumnFieldUpdate = jest.fn().mockResolvedValue(mockColumn);
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1137,7 +1209,7 @@ describe('ColumnDetailPanel', () => {
     it('should show success toast on successful tags update', async () => {
       const onColumnFieldUpdate = jest.fn().mockResolvedValue(mockColumn);
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1177,7 +1249,7 @@ describe('ColumnDetailPanel', () => {
           })
       );
 
-      const { getByTestId } = render(
+      const { getByTestId } = renderWithQueryClient(
         <ColumnDetailPanel
           {...mockProps}
           onColumnFieldUpdate={onColumnFieldUpdate}
@@ -1211,7 +1283,9 @@ describe('ColumnDetailPanel', () => {
       const { showErrorToast, showSuccessToast } = jest.requireMock(
         '../../../utils/ToastUtils'
       );
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(getByTestId('description-section')).toBeInTheDocument();
@@ -1234,7 +1308,9 @@ describe('ColumnDetailPanel', () => {
         changeSummary: {},
       });
 
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(getByTestId('description-section')).toHaveAttribute(
@@ -1250,7 +1326,9 @@ describe('ColumnDetailPanel', () => {
         changeSummary: {},
       });
 
-      const { getByTestId } = render(<ColumnDetailPanel {...mockProps} />);
+      const { getByTestId } = renderWithQueryClient(
+        <ColumnDetailPanel {...mockProps} />
+      );
 
       await waitFor(() => {
         expect(getByTestId('description-section')).toHaveAttribute(

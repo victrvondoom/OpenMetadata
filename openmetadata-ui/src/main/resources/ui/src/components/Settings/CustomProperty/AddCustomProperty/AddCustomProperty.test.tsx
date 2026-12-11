@@ -23,6 +23,7 @@ import { createInstance } from 'i18next';
 import { HelmetProvider } from 'react-helmet-async';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
 import { Category, Type } from '../../../../generated/entity/type';
 import english from '../../../../locale/languages/en-us.json';
 import {
@@ -41,6 +42,13 @@ const stringType: Type = {
   name: 'string',
   displayName: 'String',
   description: 'String field type',
+  category: Category.Field,
+};
+const dateType: Type = {
+  id: '3a2f1d6e-8c4b-4f5a-9e7d-2b1c0a9f8e7d',
+  name: 'date-cp',
+  displayName: 'Date',
+  description: 'Date field type',
   category: Category.Field,
 };
 const tableType: Type = {
@@ -113,6 +121,7 @@ describe('AddCustomProperty form validation', () => {
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     (
       getTypeByFQN as jest.MockedFunction<typeof getTypeByFQN>
     ).mockResolvedValue(tableType);
@@ -217,6 +226,71 @@ describe('AddCustomProperty form validation', () => {
       });
     }
   );
+
+  it('rejects a name already used on the entity type, ignoring case', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderForm(
+      <AddCustomProperty
+        open
+        typeDetail={{
+          ...tableType,
+          customProperties: [
+            {
+              name: 'priority',
+              description: '',
+              propertyType: { id: stringType.id ?? '', type: 'type' },
+            },
+          ],
+        }}
+      />
+    );
+    await fillRequiredFields(user);
+
+    fireEvent.change(getNameInput(), { target: { value: 'PRIORITY' } });
+    fireEvent.submit(screen.getByTestId('custom-property-form'));
+
+    expect(
+      await screen.findByText('Custom Property with this name already exists.')
+    ).toBeVisible();
+    expect(addPropertyToEntity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [EntityType.TABLE_COLUMN, 'Table Column'],
+    [EntityType.TOPIC_FIELD, 'Schema Field'],
+  ])('shows which child a %s property applies to', (entityType, appliesTo) => {
+    renderForm(<AddCustomProperty open entityType={entityType} />);
+
+    expect(screen.getByTestId('applies-to')).toHaveTextContent(appliesTo);
+  });
+
+  it('shows no applies-to badge for an entity-level property', () => {
+    renderForm(<AddCustomProperty open entityType={EntityType.TABLE} />);
+
+    expect(screen.queryByTestId('applies-to')).not.toBeInTheDocument();
+  });
+
+  it('uses the entity type the caller passes instead of fetching it', () => {
+    renderForm(<AddCustomProperty open typeDetail={tableType} />);
+
+    expect(getTypeByFQN).not.toHaveBeenCalled();
+  });
+
+  it('requires a format for a date property', async () => {
+    (
+      getTypeListByCategory as jest.MockedFunction<typeof getTypeListByCategory>
+    ).mockResolvedValue({ data: [stringType, dateType], paging: { total: 2 } });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderForm();
+
+    fireEvent.change(getNameInput(), { target: { value: 'releaseDate' } });
+    await user.click(screen.getByRole('button', { name: /Type/ }));
+    await user.click(await screen.findByRole('option', { name: 'Date' }));
+    fireEvent.submit(screen.getByTestId('custom-property-form'));
+
+    expect(await screen.findByText('Format is required')).toBeVisible();
+    expect(addPropertyToEntity).not.toHaveBeenCalled();
+  });
 
   it('returns to the property list without saving when cancelled', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

@@ -23,6 +23,7 @@ import { isEmpty } from 'lodash';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
+import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
 import TestCaseFormDrawer from '../../components/DataQuality/AddDataQualityTest/components/TestCaseFormDrawer';
 import BundleSuiteFormDrawer from '../../components/DataQuality/BundleSuiteForm/BundleSuiteFormDrawer';
@@ -33,8 +34,12 @@ import { usePermissionProvider } from '../../context/PermissionProvider/Permissi
 import { TestCase } from '../../generated/tests/testCase';
 import { TestSuite } from '../../generated/tests/testSuite';
 import { withPageLayout } from '../../hoc/withPageLayout';
+import { useTabSearchMemory } from '../../hooks/observability/data-quality/useTabSearchMemory';
+import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import observabilityRouterClassBase from '../../utils/ObservabilityRouterClassBase';
+import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import './data-quality-page.less';
 import DataQualityClassBase from './DataQualityClassBase';
 import { DataQualityPageTabs } from './DataQualityPage.interface';
@@ -44,11 +49,17 @@ const DataQualityPage = () => {
   const { tab: routeTab = DataQualityClassBase.getDefaultActiveTab() } =
     useParams<{ tab?: DataQualityPageTabs }>();
   const navigate = useNavigate();
+  const location = useCustomLocation();
   const { t } = useTranslation();
   const { permissions } = usePermissionProvider();
   const { showModal } = useEntityExportModalProvider();
   const { testSuite: testSuitePermission, testCase: testCasePermission } =
     permissions;
+  // The dashboard shows aggregates, not a list the API filters per row, so it
+  // keeps the resource-level view check the route used to apply.
+  const canViewDashboard = getDerivedPermissionFlags(
+    testSuitePermission ?? DEFAULT_ENTITY_PERMISSION
+  ).hasViewAccess;
 
   // Add state for modal open/close
   const [isTestCaseModalOpen, setIsTestCaseModalOpen] = useState(false);
@@ -133,13 +144,17 @@ const DataQualityPage = () => {
     [activeTab, showModal]
   );
 
+  const getTabSearch = useTabSearchMemory(activeTab, location.search);
+
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
-      navigate(
-        observabilityRouterClassBase.getDataQualityPagePath(
-          activeKey as DataQualityPageTabs
-        )
-      );
+      const targetTab = activeKey as DataQualityPageTabs;
+
+      void navigate({
+        pathname:
+          observabilityRouterClassBase.getDataQualityPagePath(targetTab),
+        search: getTabSearch(targetTab),
+      });
     }
   };
 
@@ -256,7 +271,18 @@ const DataQualityPage = () => {
           </Tabs.List>
           {menuItems.map(({ key, children }) => (
             <Tabs.Panel id={key} key={key}>
-              {children}
+              {key === DataQualityPageTabs.DASHBOARD && !canViewDashboard ? (
+                <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                  <PermissionPlaceholder
+                    data-testid="permission-error-placeholder"
+                    permissionValue={t('label.view-entity', {
+                      entity: t('label.data-quality'),
+                    })}
+                  />
+                </div>
+              ) : (
+                children
+              )}
             </Tabs.Panel>
           ))}
         </Tabs>

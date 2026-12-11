@@ -11,12 +11,12 @@
  *  limitations under the License.
  */
 import { Box, Card, Tabs, Typography } from '@openmetadata/ui-core-components';
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import Qs from 'qs';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ReactComponent as DropDownIcon } from '../../../../assets/svg/drop-down.svg';
 import { PAGE_HEADERS } from '../../../../constants/PageHeaders.constant';
 import { EntityTabs, EntityType } from '../../../../enums/entity.enum';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
@@ -29,7 +29,6 @@ import { ProfilerTabPath } from '../ProfilerDashboard/profilerDashboard.interfac
 import profilerClassBase from '../TableProfiler/ProfilerClassBase';
 import { TableProfilerProps } from '../TableProfiler/TableProfiler.interface';
 import { TableProfilerProvider } from '../TableProfiler/TableProfilerProvider';
-import './data-observability-tab.less';
 import TabFilters from './TabFilters/TabFilters';
 
 const DataObservabilityTab = (props: TableProfilerProps) => {
@@ -163,7 +162,7 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
   return (
     <TableProfilerProvider {...props}>
       <Card
-        className="data-observability-tab-container"
+        className="data-observability-tab-container tw:h-full tw:grow tw:overflow-y-scroll"
         data-testid="table-profiler-container"
         id="profilerDetails">
         <Card.Content>
@@ -200,7 +199,7 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
                     activeColumnFqn: undefined,
                   }),
                 }}>
-                <DropDownIcon className="transform-90" height={16} width={16} />
+                <ChevronDown className="transform-90" size={16} />
                 <Typography weight="semibold">
                   {t(PAGE_HEADERS.COLUMN_PROFILE.header)}
                 </Typography>
@@ -208,7 +207,9 @@ const DataObservabilityTab = (props: TableProfilerProps) => {
             )}
             <TabFilters />
           </Box>
-          <Box className="data-observability-content-panel" direction="col">
+          <Box
+            className="data-observability-content-panel tw:mt-7.5"
+            direction="col">
             {activeTabComponent}
           </Box>
         </Card.Content>

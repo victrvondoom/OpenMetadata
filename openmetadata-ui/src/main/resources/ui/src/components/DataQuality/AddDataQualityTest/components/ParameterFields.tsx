@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import {
-  Button,
+  ButtonUtility,
   FieldProp,
   FieldTypes,
   FormField,
@@ -109,11 +109,11 @@ const ParamArrayField: React.FC<ParamArrayFieldProps> = ({
           required={data.required}
           tooltip={data.description}
         />
-        <Button
-          aria-label={t('label.add-entity', { entity: label })}
+        <ButtonUtility
+          color="primary"
           data-testid={`add-${data.name}`}
-          iconLeading={Plus}
-          size="xs"
+          icon={Plus}
+          tooltip={t('label.add-entity', { entity: label })}
           onClick={() => append({ value: undefined } as never)}
         />
       </div>
@@ -139,11 +139,12 @@ const ParamArrayField: React.FC<ParamArrayFieldProps> = ({
               },
             } as FieldProp)}
           </div>
-          <Button
+          <ButtonUtility
             color="tertiary-destructive"
             data-testid={`remove-${data.name}-${index}`}
-            iconLeading={Trash01}
-            size="xs"
+            icon={Trash01}
+            size="sm"
+            tooltip={t('label.remove')}
             onClick={() => remove(index)}
           />
         </div>
@@ -210,13 +211,13 @@ const SqlExpressionField: React.FC<SqlExpressionFieldProps> = ({
   );
 };
 
-const NUMERIC_DATA_TYPES = [
+const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Number,
   TestDataType.Int,
   TestDataType.Decimal,
   TestDataType.Double,
   TestDataType.Float,
-];
+]);
 
 const RULE_VALIDATORS: Record<
   Rule,
@@ -441,7 +442,7 @@ const ParameterFields: React.FC<ParameterFieldsProps> = ({
       return getStringFieldProp(data, baseField, label);
     }
 
-    if (data.dataType && NUMERIC_DATA_TYPES.includes(data.dataType)) {
+    if (data.dataType && NUMERIC_DATA_TYPES.has(data.dataType)) {
       return {
         ...baseField,
         type: FieldTypes.NUMBER,

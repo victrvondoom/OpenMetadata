@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
+import { DropdownStagedFooter } from './filter-select.shared';
 import type { FilterSelectProps } from './filter-select.types';
 
 // The test env registers no i18n backend, so resolve the keys this component
@@ -133,6 +134,29 @@ describe('FilterSelect', () => {
 
     expect(onChange).toHaveBeenCalledWith(
       expect.arrayContaining(['redshift', 'snowflake'])
+    );
+  });
+
+  it('bolds the trigger label only while its menu is open', () => {
+    const props = {
+      label: 'Service',
+      options: OPTIONS,
+      triggerVariant: 'button' as const,
+      onChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <FilterSelect {...props} isOpen={false} selectedValues={[]} />
+    );
+    const text = screen.getByTestId('search-dropdown-Service');
+
+    expect(text).not.toHaveClass('tw:font-bold');
+    // The reserved bold width comes from the label itself, so the row doesn't shift on open.
+    expect(text).toHaveAttribute('data-label', 'Service');
+
+    rerender(<FilterSelect {...props} isOpen selectedValues={[]} />);
+
+    expect(screen.getByTestId('search-dropdown-Service')).toHaveClass(
+      'tw:font-bold'
     );
   });
 
@@ -366,6 +390,15 @@ describe('FilterSelect', () => {
     expect(screen.getByText('BigQuery')).toBeInTheDocument();
   });
 
+  it('turns off browser autocomplete on the search box', () => {
+    renderFilter({ searchable: true });
+
+    expect(screen.getByPlaceholderText('Search')).toHaveAttribute(
+      'autocomplete',
+      'off'
+    );
+  });
+
   it('delegates filtering to onSearch when given', () => {
     const onSearch = vi.fn();
     renderFilter({ searchable: true, onSearch });
@@ -566,10 +599,30 @@ describe('FilterSelect', () => {
     // The brand set replaces the Button's neutral colours rather than racing them.
     expect(selected).not.toContain('tw:text-secondary ');
     expect(selected).not.toContain('tw:after:outline-primary');
+    // The chevron stays neutral; only the label and outline turn brand.
+    expect(selected).not.toContain('data-icon:text-fg-brand-primary');
 
     rerender(renderTrigger([]));
 
     expect(screen.getByTestId('trigger-test').className).not.toContain(
+      'text-fg-brand-primary'
+    );
+  });
+
+  it('keeps the chip trigger chevron neutral when a value is selected', () => {
+    render(
+      <FilterSelect
+        data-testid="chip-trigger"
+        label="Service"
+        options={OPTIONS}
+        selectedValues={['snowflake']}
+        onChange={() => undefined}
+      />
+    );
+    const chevron = screen.getByTestId('chip-trigger').querySelector('svg');
+
+    expect(chevron?.getAttribute('class')).toContain('tw:text-fg-quaternary');
+    expect(chevron?.getAttribute('class')).not.toContain(
       'text-fg-brand-primary'
     );
   });
@@ -1213,5 +1266,33 @@ describe('FilterSelect', () => {
 
       expect(screen.queryByText('Important datasets')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('DropdownStagedFooter', () => {
+  it('disables Apply only when isApplyDisabled is set', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <DropdownStagedFooter
+        isApplyDisabled
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeDisabled();
+
+    rerender(
+      <DropdownStagedFooter
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeEnabled();
   });
 });

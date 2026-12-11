@@ -11,6 +11,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.service.exception.BadRequestException;
@@ -38,6 +39,18 @@ public final class OntologyReleaseExporter {
     return render(release, reader.read(release, authorize), format, options, assetLinks);
   }
 
+  /** Writes unpublished working content; bound asset links belong to published releases only. */
+  public static String exportDraft(
+      final OntologyRelease draft,
+      final List<OntologyReleaseMember> members,
+      final OntologyExportFormat format,
+      final OntologyReleaseExportOptions options) {
+    if (options.getIncludeBoundAssets()) {
+      throw new BadRequestException("Bound asset links can only be exported with a release");
+    }
+    return render(draft, members, format, options, BoundAssetLinks.NONE);
+  }
+
   static String render(
       final OntologyRelease release,
       final List<OntologyReleaseMember> members,
@@ -45,6 +58,9 @@ public final class OntologyReleaseExporter {
       final OntologyReleaseExportOptions options,
       final BoundAssetLinks assetLinks) {
     requireSupported(format, options);
+    if (format == OntologyExportFormat.SHACL) {
+      return shacl(release, members);
+    }
     return format.isGraph()
         ? graph(release, members, format, options, assetLinks)
         : csv(release, members, options);
@@ -52,7 +68,7 @@ public final class OntologyReleaseExporter {
 
   private static void requireSupported(
       final OntologyExportFormat format, final OntologyReleaseExportOptions options) {
-    if (!format.isGraph() && options.getIncludeBoundAssets()) {
+    if (!format.isOntologyGraph() && options.getIncludeBoundAssets()) {
       throw new BadRequestException(
           "Bound asset links cannot be written to " + format.wire().value());
     }
@@ -110,6 +126,22 @@ public final class OntologyReleaseExporter {
             asset ->
                 subject.addProperty(
                     OntologyRdfVocabulary.BOUND_ASSET, model.createResource(asset.toString())));
+  }
+
+  private static String shacl(
+      final OntologyRelease release, final List<OntologyReleaseMember> members) {
+    final List<OntologyShape> shapes =
+        members.stream()
+            .filter(member -> member.getMemberKind() == MemberKind.SHAPE)
+            .map(member -> (OntologyShape) OntologyReleaseReader.definition(release, member))
+            .toList();
+    final Model model =
+        OntologyShaclWriter.write(OntologyReleaseReader.root(release, members), shapes);
+    try {
+      return RdfGraphSerializer.asString(model, RdfSerializationFormat.TURTLE);
+    } finally {
+      model.close();
+    }
   }
 
   private static String csv(

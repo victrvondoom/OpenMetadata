@@ -13,6 +13,7 @@
 
 import {
   Button,
+  ButtonUtility,
   getField,
   HookForm,
   SlideoutMenu,
@@ -85,16 +86,22 @@ export const LearningResourceForm: React.FC<LearningResourceFormProps> = ({
   const drawerTitleId = useId();
 
   const drawerTitle = (
-    <div className="drawer-title-container">
+    <div className="drawer-title-container tw:flex tw:w-full tw:items-center tw:justify-between">
       <Typography className="drawer-title">
         {resource ? t('label.edit-resource') : t('label.add-resource')}
       </Typography>
-      <XClose className="drawer-close" onClick={onClose} />
+      <ButtonUtility
+        data-testid="drawer-close-icon"
+        icon={XClose}
+        size="lg"
+        tooltip={t('label.close')}
+        onClick={onClose}
+      />
     </div>
   );
 
   const drawerFooter = (
-    <div className="drawer-footer">
+    <div className="drawer-footer tw:flex tw:justify-end tw:gap-3">
       <Button color="secondary" data-testid="cancel-resource" onClick={onClose}>
         {t('label.cancel')}
       </Button>

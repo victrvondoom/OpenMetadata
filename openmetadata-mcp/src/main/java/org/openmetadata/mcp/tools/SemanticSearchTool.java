@@ -12,16 +12,22 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
+import org.openmetadata.mcp.util.RankedHits;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.mcp.util.VectorPagingContract;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.MetricRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
@@ -70,14 +76,27 @@ public class SemanticSearchTool implements McpTool {
   private static final String UNIT_OF_MEASUREMENT_OTHER = "OTHER";
 
   private static final int MAX_COLUMN_NAMES = 60;
+  private static final String METRIC_HIERARCHY_FIELDS = "parent,childrenCount,metricGroup";
   private final PersonaSearchScope.Provider personaSearchScopeProvider;
   private final HitVisibility hitVisibility;
+  private final MetricHierarchy metricHierarchy;
 
   /** Whether the caller may view the entity a search hit belongs to. */
   @FunctionalInterface
   interface HitVisibility {
     boolean isViewable(
         Authorizer authorizer, CatalogSecurityContext securityContext, Map<String, Object> hit);
+  }
+
+  /**
+   * The named metrics with their parent, children count and group loaded as the caller may read
+   * them: a parent or group they may not view is left out and only the variants they may view are
+   * counted.
+   */
+  @FunctionalInterface
+  interface MetricHierarchy {
+    List<Metric> load(
+        List<String> metricNames, Authorizer authorizer, CatalogSecurityContext securityContext);
   }
 
   public SemanticSearchTool() {
@@ -92,8 +111,17 @@ public class SemanticSearchTool implements McpTool {
   @VisibleForTesting
   SemanticSearchTool(
       PersonaSearchScope.Provider personaSearchScopeProvider, HitVisibility hitVisibility) {
+    this(personaSearchScopeProvider, hitVisibility, SemanticSearchTool::loadMetricHierarchy);
+  }
+
+  @VisibleForTesting
+  SemanticSearchTool(
+      PersonaSearchScope.Provider personaSearchScopeProvider,
+      HitVisibility hitVisibility,
+      MetricHierarchy metricHierarchy) {
     this.personaSearchScopeProvider = personaSearchScopeProvider;
     this.hitVisibility = hitVisibility;
+    this.metricHierarchy = metricHierarchy;
   }
 
   @Override
@@ -156,7 +184,8 @@ public class SemanticSearchTool implements McpTool {
               response,
               size,
               from,
-              hit -> hitVisibility.isViewable(authorizer, securityContext, hit));
+              hit -> hitVisibility.isViewable(authorizer, securityContext, hit),
+              names -> metricHierarchy.load(names, authorizer, securityContext));
       personaScope.ifPresent(scope -> scope.annotate(result));
       return result;
     } catch (Exception e) {
@@ -258,7 +287,8 @@ public class SemanticSearchTool implements McpTool {
       VectorSearchResponse response,
       int requestedSize,
       int from,
-      Predicate<Map<String, Object>> isViewable) {
+      Predicate<Map<String, Object>> isViewable,
+      Function<List<String>, List<Metric>> hierarchyFor) {
     Map<String, Object> result = new HashMap<>();
     result.put("query", query);
     result.put("tookMillis", response.getTookMillis());
@@ -272,8 +302,9 @@ public class SemanticSearchTool implements McpTool {
     }
 
     List<Map<String, Object>> ranked = collapseByParent(response.getHits());
-    List<ViewableHit> viewable = viewableHits(ranked, isViewable);
-    List<Map<String, Object>> cleanedResults = viewable.stream().map(ViewableHit::hit).toList();
+    List<RankedHits.Kept> viewable = RankedHits.keep(ranked, isViewable);
+    List<Map<String, Object>> cleanedResults = viewable.stream().map(RankedHits.Kept::hit).toList();
+    attachMetricHierarchy(cleanedResults, hierarchyFor);
 
     result.put("results", cleanedResults);
     result.put("returnedCount", cleanedResults.size());
@@ -282,7 +313,7 @@ public class SemanticSearchTool implements McpTool {
         "To get full details for any result, call get_entity_details with the result's exact 'entityType' and 'fullyQualifiedName' values.");
 
     fitResultsToBudget(result, cleanedResults);
-    int consumed = consumedThrough(ranked.size(), viewable, returnedCount(result));
+    int consumed = RankedHits.consumedThrough(ranked.size(), viewable, returnedCount(result));
     VectorPagingContract.attach(
         result,
         new VectorPagingContract.Window(from, ranked.size(), consumed, requestedSize),
@@ -293,33 +324,53 @@ public class SemanticSearchTool implements McpTool {
     return result;
   }
 
-  /** A hit the caller may view, with its position among every hit the page ranked. */
-  @VisibleForTesting
-  record ViewableHit(Map<String, Object> hit, int rank) {}
-
-  private static List<ViewableHit> viewableHits(
-      List<Map<String, Object>> ranked, Predicate<Map<String, Object>> isViewable) {
-    List<ViewableHit> viewable = new ArrayList<>();
-    for (int rank = 0; rank < ranked.size(); rank++) {
-      if (isViewable.test(ranked.get(rank))) {
-        viewable.add(new ViewableHit(ranked.get(rank), rank));
-      }
+  /**
+   * The vector index carries no metric hierarchy, so a parent metric and its variants came back as
+   * unrelated hits. It is read from the entity store, in the shape search_metadata returns: a chunk
+   * is rewritten only when its embedded text changes, so a count kept there would go stale.
+   */
+  private static void attachMetricHierarchy(
+      List<Map<String, Object>> hits, Function<List<String>, List<Metric>> hierarchyFor) {
+    List<Map<String, Object>> metricHits =
+        hits.stream().filter(SemanticSearchTool::isMetricHit).toList();
+    if (!metricHits.isEmpty()) {
+      Map<String, Metric> byName =
+          hierarchyFor.apply(metricHits.stream().map(SemanticSearchTool::fqnOf).toList()).stream()
+              .collect(Collectors.toMap(Metric::getFullyQualifiedName, Function.identity()));
+      metricHits.forEach(hit -> putHierarchy(hit, byName.get(fqnOf(hit))));
     }
-    return viewable;
   }
 
-  /**
-   * Ranked hits this page used up: all of them, unless the response budget kept fewer viewable hits
-   * than there were - then the ones up to the last viewable hit kept, the dropped hits before it
-   * included.
-   */
-  @VisibleForTesting
-  static int consumedThrough(int rankedCount, List<ViewableHit> viewable, int kept) {
-    int consumed = rankedCount;
-    if (kept < viewable.size()) {
-      consumed = kept == 0 ? 0 : viewable.get(kept - 1).rank() + 1;
+  private static List<Metric> loadMetricHierarchy(
+      List<String> metricNames, Authorizer authorizer, CatalogSecurityContext securityContext) {
+    MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+    return MetricRelationVisibility.visibleTo(
+        repository.getByNames(
+            null, metricNames, repository.getFields(METRIC_HIERARCHY_FIELDS), Include.NON_DELETED),
+        authorizer,
+        securityContext);
+  }
+
+  private static boolean isMetricHit(Map<String, Object> hit) {
+    return Entity.METRIC.equals(hit.get("entityType")) && hit.get("fullyQualifiedName") != null;
+  }
+
+  private static String fqnOf(Map<String, Object> hit) {
+    return hit.get("fullyQualifiedName").toString();
+  }
+
+  private static void putHierarchy(Map<String, Object> hit, Metric metric) {
+    if (metric != null) {
+      putReference(hit, "parent", metric.getParent());
+      hit.put("childrenCount", metric.getChildrenCount());
+      putReference(hit, "metricGroup", metric.getMetricGroup());
     }
-    return consumed;
+  }
+
+  private static void putReference(Map<String, Object> hit, String key, EntityReference reference) {
+    if (reference != null) {
+      hit.put(key, McpResponseTrim.slimRef(JsonUtils.getMap(reference)));
+    }
   }
 
   private static int returnedCount(Map<String, Object> result) {

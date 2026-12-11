@@ -23,14 +23,13 @@ import {
   Input,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Globe01, Share07 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { startCase, toString } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as DomainIcon } from '../../assets/svg/ic-domain.svg';
-import { ReactComponent as ShareIcon } from '../../assets/svg/ic-share.svg';
 import BrandImage from '../../components/common/BrandImage/BrandImage';
 import ColorPicker from '../../components/common/ColorPicker/ColorPicker.component';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
@@ -92,6 +91,8 @@ const AppearanceConfigSettingsPage = () => {
     try {
       const configValues = {
         customLogoConfig: {
+          // Keep the dark-mode URLs set in Platform Settings; this page has no fields for them.
+          ...applicationConfig?.customLogoConfig,
           customLogoUrlPath: orEmpty(values?.customLogoUrlPath),
           customMonogramUrlPath: orEmpty(values?.customMonogramUrlPath),
           customFaviconUrlPath: orEmpty(values?.customFaviconUrlPath),
@@ -323,6 +324,17 @@ const AppearanceConfigSettingsPage = () => {
                     style={{ ...getLayoutGutter(16, 16) }}>
                     {themeFormFields.map((field) => {
                       const currentColor = formState[field.name];
+                      // The swatches preview the picked brand colour, which no token holds.
+                      const filledSwatchStyle = {
+                        background: currentColor,
+                        borderColor: currentColor,
+                        color: 'white',
+                      };
+                      const outlinedSwatchStyle = {
+                        borderColor: currentColor,
+                        color: currentColor,
+                      };
+                      const textSwatchStyle = { color: currentColor };
 
                       return (
                         <Grid.Item
@@ -368,49 +380,48 @@ const AppearanceConfigSettingsPage = () => {
                               className="layout-column tw:block"
                               style={{ placeSelf: 'center' }}>
                               <Card className="theme-preview">
-                                <Card.Content className="tw:flex tw:flex-row tw:gap-4">
-                                  {/* Colour swatches, not buttons: they preview an arbitrary
+                                <Card.Content>
+                                  <Box gap={4}>
+                                    {/* Colour swatches, not buttons: they preview an arbitrary
                                       brand colour that core Button colours can't express. */}
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      background: currentColor,
-                                      borderColor: currentColor,
-                                      color: 'white',
-                                    }}>
-                                    {startCase(
-                                      toString(field.name).replace('Color', '')
-                                    )}
-                                  </span>
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      borderColor: currentColor,
-                                      color: currentColor,
-                                    }}>
-                                    <ShareIcon className="tw:size-3.5 tw:shrink-0" />
-                                  </span>
-                                  <span
-                                    className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
-                                    style={{
-                                      borderColor: currentColor,
-                                      color: currentColor,
-                                    }}>
-                                    {startCase(
-                                      toString(field.name).replace('Color', '')
-                                    )}
-                                  </span>
-                                  <DomainIcon
-                                    style={{
-                                      color: currentColor,
-                                    }}
-                                    width={32}
-                                  />
-                                  <span
-                                    className="tw:inline-flex tw:items-center tw:text-sm tw:font-semibold"
-                                    style={{ color: currentColor }}>
-                                    {t('label.link')}
-                                  </span>
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={filledSwatchStyle}>
+                                      {startCase(
+                                        toString(field.name).replace(
+                                          'Color',
+                                          ''
+                                        )
+                                      )}
+                                    </span>
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={outlinedSwatchStyle}>
+                                      <Share07
+                                        className="tw:shrink-0"
+                                        size={14}
+                                      />
+                                    </span>
+                                    <span
+                                      className="tw:inline-flex tw:h-9 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:px-3 tw:text-sm tw:font-semibold"
+                                      style={outlinedSwatchStyle}>
+                                      {startCase(
+                                        toString(field.name).replace(
+                                          'Color',
+                                          ''
+                                        )
+                                      )}
+                                    </span>
+                                    <Globe01
+                                      size={32}
+                                      style={textSwatchStyle}
+                                    />
+                                    <span
+                                      className="tw:inline-flex tw:items-center tw:text-sm tw:font-semibold"
+                                      style={textSwatchStyle}>
+                                      {t('label.link')}
+                                    </span>
+                                  </Box>
                                 </Card.Content>
                               </Card>
                             </Box>

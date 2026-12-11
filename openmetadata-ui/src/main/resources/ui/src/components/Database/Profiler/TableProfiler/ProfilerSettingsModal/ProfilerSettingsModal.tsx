@@ -14,6 +14,7 @@ import {
   Autocomplete,
   Box,
   Button,
+  ButtonUtility,
   FormField,
   FormItemLabel,
   FormSelectItem,
@@ -63,7 +64,6 @@ import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
 import SomethingWentWrongPlaceholder from '../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
 import SliderWithInput from '../../../../common/SliderWithInput/SliderWithInput';
-import '../table-profiler.less';
 import { ProfilerSettingsModalProps } from '../TableProfiler.interface';
 import { ProfilerColumnSelect } from './ProfilerColumnSelect';
 import { ProfilerMetricSelect } from './ProfilerMetricSelect';
@@ -214,10 +214,21 @@ const ProfilerSettingsModal = ({
     }
   };
 
-  const required = (label: string) =>
-    enablePartition
+  const required = (label: string, isEnabled = enablePartition) =>
+    isEnabled
       ? { required: t('message.field-text-is-required', { fieldText: label }) }
       : undefined;
+
+  // The PUT replaces the stored config whole, so a newly shown sample field
+  // left empty would drop profileSampleConfig and wipe the stored sampling.
+  const seedProfileSamplePercentage = () => {
+    if (form.getValues('profileSamplePercentage') == null) {
+      form.setValue(
+        'profileSamplePercentage',
+        DEFAULT_VALUES.profileSamplePercentage
+      );
+    }
+  };
   const selectField = ({
     name,
     label,
@@ -316,12 +327,13 @@ const ProfilerSettingsModal = ({
     testId: string,
     placeholder: string,
     min?: number,
-    partition = false
+    partition = false,
+    isRequired = false
   ) => (
     <FormField
       control={form.control}
       name={name}
-      rules={partition ? required(label) : undefined}>
+      rules={required(label, partition ? enablePartition : isRequired)}>
       {({ field, fieldState }) => (
         <NumberInput
           {...field}
@@ -329,6 +341,7 @@ const ProfilerSettingsModal = ({
           inputDataTestId={testId}
           isDisabled={partition && !enablePartition}
           isInvalid={fieldState.invalid}
+          isRequired={isRequired}
           label={label}
           minValue={min}
           placeholder={placeholder}
@@ -344,7 +357,7 @@ const ProfilerSettingsModal = ({
   const formContent = (
     <HookForm
       autoComplete="off"
-      className="profiler-settings-drawer-content"
+      className="tw:flex-1 tw:overflow-y-auto tw:p-0"
       form={form}
       id="profiler-setting-form"
       validationBehavior="aria"
@@ -352,7 +365,6 @@ const ProfilerSettingsModal = ({
       <Grid colGap="4" rowGap="4">
         <Grid.Item data-testid="profile-sample-container" span={24}>
           <Box
-            className="profiler-settings-form"
             data-testid="configure-ingestion-container"
             direction="col"
             gap={6}>
@@ -367,6 +379,7 @@ const ProfilerSettingsModal = ({
               placeholder: t('label.please-select-entity', {
                 entity: t('label.profile-sample-type', { type: '' }),
               }),
+              onChange: seedProfileSamplePercentage,
             })}
             {sampleType === ProfileSampleType.Percentage && (
               <FormField control={form.control} name="profileSamplePercentage">
@@ -395,7 +408,9 @@ const ProfilerSettingsModal = ({
                 t('label.please-enter-value', {
                   name: t('label.row-count-lowercase'),
                 }),
-                MIN_PROFILE_SAMPLE
+                MIN_PROFILE_SAMPLE,
+                false,
+                true
               )}
             {numberField(
               'sampleDataCount',
@@ -472,12 +487,13 @@ const ProfilerSettingsModal = ({
               <Typography as="p" size="text-xs">
                 {t('label.include')}:
               </Typography>
-              <Button
-                aria-label={t('label.add-entity', {
+              <ButtonUtility
+                color="primary"
+                icon={Plus}
+                size="sm"
+                tooltip={t('label.add-entity', {
                   entity: t('label.column'),
                 })}
-                iconLeading={Plus}
-                size="xs"
                 onPress={() => includeColumns.append({ metrics: ['all'] })}
               />
             </Box>
@@ -516,13 +532,12 @@ const ProfilerSettingsModal = ({
                           )}
                         </FormField>
                       </Box>
-                      <Button
-                        aria-label={t('label.remove-entity', {
+                      <ButtonUtility
+                        icon={Trash01}
+                        size="sm"
+                        tooltip={t('label.remove-entity', {
                           entity: t('label.column'),
                         })}
-                        color="tertiary"
-                        iconLeading={Trash01}
-                        size="xs"
                         onPress={() => includeColumns.remove(index)}
                       />
                     </Box>
@@ -643,12 +658,13 @@ const ProfilerSettingsModal = ({
                 <Typography as="p" size="text-xs">
                   {t('label.value')}:
                 </Typography>
-                <Button
-                  aria-label={t('label.add-entity', {
+                <ButtonUtility
+                  color="primary"
+                  icon={Plus}
+                  size="sm"
+                  tooltip={t('label.add-entity', {
                     entity: t('label.value'),
                   })}
-                  iconLeading={Plus}
-                  size="xs"
                   onPress={() => partitionValues.append({ value: '' })}
                 />
               </Box>
@@ -674,13 +690,12 @@ const ProfilerSettingsModal = ({
                       )}
                     </FormField>
                   </Box>
-                  <Button
-                    aria-label={t('label.remove-entity', {
+                  <ButtonUtility
+                    icon={Trash01}
+                    size="sm"
+                    tooltip={t('label.remove-entity', {
                       entity: t('label.value'),
                     })}
-                    color="tertiary"
-                    iconLeading={Trash01}
-                    size="xs"
                     onPress={() => partitionValues.remove(index)}
                   />
                 </Box>
@@ -697,7 +712,7 @@ const ProfilerSettingsModal = ({
       return (
         <Box
           align="center"
-          className="profiler-settings-loader"
+          className="tw:min-h-[calc(100vh-200px)]"
           justify="center">
           <Loader />
         </Box>
@@ -732,7 +747,7 @@ const ProfilerSettingsModal = ({
   return (
     <SlideoutMenu
       aria-label={t('label.setting-plural')}
-      className="profiler-settings-drawer tw:min-w-96 tw:z-50"
+      className="tw:min-w-96 tw:z-50"
       data-testid="profiler-settings-modal"
       dialogClassName="tw:gap-0"
       isDismissable={false}
@@ -746,7 +761,7 @@ const ProfilerSettingsModal = ({
       </SlideoutMenu.Header>
       <SlideoutMenu.Content className="tw:py-6">{content}</SlideoutMenu.Content>
       <SlideoutMenu.Footer>
-        <Box className="drawer-footer-actions" gap={4}>
+        <Box className="tw:w-full" gap={4} justify="end">
           <Button color="secondary" onPress={handleCancel}>
             {t('label.cancel')}
           </Button>

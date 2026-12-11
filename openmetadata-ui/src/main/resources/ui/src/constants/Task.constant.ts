@@ -35,6 +35,7 @@ export const TASK_ENTITY_TYPES: Record<TaskEntityType, string> = {
   [TaskEntityType.MemoryConflictReview]:
     'message.memory-conflict-review-message',
   [TaskEntityType.MetadataCompletion]: 'message.metadata-completion-message',
+  [TaskEntityType.ContextHealthFix]: 'message.context-health-fix-message',
 };
 
 // The server lets users with EditStatus / EditTests on the test case resolve
@@ -43,3 +44,5 @@ export const INCIDENT_TASK_TYPES: ReadonlySet<TaskType> = new Set([
   TaskType.IncidentResolution,
   TaskType.TestCaseResolution,
 ]);
+
+export const INCIDENT_TASK_ID_PARAM = 'taskId';
